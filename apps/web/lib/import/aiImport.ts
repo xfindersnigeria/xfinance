@@ -1,4 +1,5 @@
 import * as XLSX from "xlsx";
+import { analyzeStatement, detectHeaderRow, statementToTable, type Cell } from "./statementTable";
 import { apiClient } from "@/lib/api/client";
 
 /** What an import screen needs from the uploaded table (must match the server's ai-targets) */
@@ -18,7 +19,24 @@ export const MAX_PDF_BYTES = 8 * 1024 * 1024;
 
 export const isPdf = (file: File) => /\.pdf$/i.test(file.name) || file.type === "application/pdf";
 
-/** CSV / Excel -> headers + rows (first sheet, first row = headers) */
+/** CSV / Excel -> the sheet exactly as laid out (first sheet, no header assumptions) */
+export function fileToRawGrid(file: File): Promise<Cell[][]> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = (e) => {
+      try {
+        const wb = XLSX.read(e.target?.result, { type: "array", cellDates: false });
+        resolve(XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], { header: 1, defval: "" }) as Cell[][]);
+      } catch (err) {
+        reject(err);
+      }
+    };
+    reader.onerror = reject;
+    reader.readAsArrayBuffer(file);
+  });
+}
+
+/** CSV / Excel -> headers + rows (first sheet; headings found below any letterhead) */
 export function fileToSheetRows(file: File): Promise<{ headers: string[]; rows: (string | number)[][] }> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
@@ -31,8 +49,10 @@ export function fileToSheetRows(file: File): Promise<{ headers: string[]; rows: 
           resolve({ headers: [], rows: [] });
           return;
         }
-        const headers = (raw[0] as any[]).map((h) => String(h ?? "").trim());
-        const rows = raw.slice(1).map((r) =>
+        // Skip a letterhead / account block above the table (bank exports)
+        const start = detectHeaderRow(raw as Cell[][]);
+        const headers = (raw[start] as any[]).map((h) => String(h ?? "").trim());
+        const rows = raw.slice(start + 1).map((r) =>
           headers.map((_, i) => {
             const v = (r as any[])[i];
             return v === null || v === undefined ? "" : v;
@@ -75,6 +95,17 @@ export async function loadTable(
     throw new Error("Only CSV, Excel (.xlsx, .xls) or PDF files are supported");
   }
   if (file.size > MAX_UPLOAD_BYTES) throw new Error("File too large - max 10MB");
+  if (purpose === "statement") {
+    // Bank statements: read the table by its structure (merged headings, glued rows) and check the balances
+    const analysis = analyzeStatement(await fileToRawGrid(file));
+    if (analysis && analysis.rows.length) {
+      const t = statementToTable(analysis);
+      const warnings: string[] = [];
+      if (analysis.unreadable.length) warnings.push(`${analysis.unreadable.length} row(s) could not be read and were left out`);
+      if (analysis.reconciles === false) warnings.push("Opening balance + transactions does not equal the closing balance - check the file");
+      return { headers: t.headers, rows: t.rows, warnings, fromPdf: false };
+    }
+  }
   const { headers, rows } = await fileToSheetRows(file);
   return { headers, rows, warnings: [], fromPdf: false };
 }

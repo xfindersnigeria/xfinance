@@ -7,6 +7,7 @@ import { useRouter, useParams } from "next/navigation";
 import { BankAccountLedger } from "@/components/features/user/banking/details";
 import BulkExpenseModal from "@/components/features/user/banking/details/BulkExpenseModal";
 import BulkIncomeModal from "@/components/features/user/banking/details/BulkIncomeModal";
+import BulkStatementModal from "@/components/features/user/banking/details/BulkStatementModal";
 import { useBankAccount } from "@/lib/api/hooks/useBanking";
 
 export default function BankAccountDetailsPage() {
@@ -15,6 +16,7 @@ export default function BankAccountDetailsPage() {
   const id = params?.id?.toString() ?? "";
   const [bulkExpenseOpen, setBulkExpenseOpen] = useState(false);
   const [bulkIncomeOpen, setBulkIncomeOpen] = useState(false);
+  const [statementOpen, setStatementOpen] = useState(false);
 
   const { data: accountData } = useBankAccount(id);
   const linkedAccountId = (accountData as any)?.linkedAccountId ?? "";
@@ -34,6 +36,15 @@ export default function BankAccountDetailsPage() {
           <ArrowLeft className="w-4 h-4" /> Back
         </Button>
         <div className="flex gap-2">
+          {linkedAccountId && (
+            <Button
+              variant="outline"
+              className="gap-2"
+              onClick={() => setStatementOpen(true)}
+            >
+              <Upload className="w-4 h-4" /> Import Statement
+            </Button>
+          )}
           {linkedAccountId && (
             <Button
               variant="outline"
@@ -71,6 +82,15 @@ export default function BankAccountDetailsPage() {
           open={bulkExpenseOpen}
           onOpenChange={setBulkExpenseOpen}
           paymentAccountId={linkedAccountId}
+          accountLabel={accountLabel}
+        />
+      )}
+
+      {linkedAccountId && (
+        <BulkStatementModal
+          open={statementOpen}
+          onOpenChange={setStatementOpen}
+          accountId={linkedAccountId}
           accountLabel={accountLabel}
         />
       )}
