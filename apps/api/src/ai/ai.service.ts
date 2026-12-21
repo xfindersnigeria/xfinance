@@ -6,7 +6,6 @@ import {
   Logger,
   ServiceUnavailableException,
 } from '@nestjs/common';
-import { ConfigService } from '@nestjs/config';
 import { AI_TARGETS, AiPurpose } from './ai-targets';
 import { redactCell, redactRows } from './redact.util';
 
@@ -39,14 +38,12 @@ export class AiService {
   private readonly logger = new Logger(AiService.name);
   private readonly calls = new Map<string, number[]>();
 
-  constructor(private readonly config: ConfigService) {}
-
   private get apiKey(): string | undefined {
-    return this.config.get<string>('GEMINI_API_KEY') || undefined;
+    return process.env.GEMINI_API_KEY || undefined;
   }
 
   private get model(): string {
-    return this.config.get<string>('GEMINI_MODEL') || 'gemini-2.5-flash';
+    return process.env.GEMINI_MODEL || 'gemini-2.5-flash';
   }
 
   get enabled(): boolean {

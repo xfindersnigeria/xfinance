@@ -1,7 +1,13 @@
 import { AiService } from './ai.service';
 import { redactCell, redactRows } from './redact.util';
 
-const config = (env: Record<string, string>) => ({ get: (k: string) => env[k] }) as any;
+// AiService reads GEMINI_* from the environment
+const withEnv = (env: Record<string, string>) => {
+  delete process.env.GEMINI_API_KEY;
+  delete process.env.GEMINI_MODEL;
+  Object.assign(process.env, env);
+  return new AiService();
+};
 
 describe('redactCell', () => {
   it('masks e-mails and long digit runs but keeps amounts and dates', () => {
@@ -32,7 +38,7 @@ describe('AiService.mapColumns', () => {
 
   it('does nothing without an API key', async () => {
     global.fetch = jest.fn() as any;
-    const svc = new AiService(config({}));
+    const svc = withEnv({});
     const r = await svc.mapColumns('u1', 'expense', ['Date'], [['2026-01-01']]);
     expect(r).toEqual({ mapping: {}, source: 'none' });
     expect(global.fetch).not.toHaveBeenCalled();
@@ -49,7 +55,7 @@ describe('AiService.mapColumns', () => {
       sneaky: 'Narration', // not a target field
     });
     global.fetch = fetchMock as any;
-    const svc = new AiService(config({ GEMINI_API_KEY: 'test-key' }));
+    const svc = withEnv({ GEMINI_API_KEY: 'test-key' });
     const r = await svc.mapColumns(
       'u1',
       'expense',
@@ -74,7 +80,7 @@ describe('AiService.mapColumns', () => {
   it('masks sample cells before they are sent', async () => {
     const fetchMock = answer({ date: null, description: null, amount: null });
     global.fetch = fetchMock as any;
-    const svc = new AiService(config({ GEMINI_API_KEY: 'k' }));
+    const svc = withEnv({ GEMINI_API_KEY: 'k' });
     await svc.mapColumns('u1', 'expense', ['A'], [['ada@example.com 0123456789012']]);
     const sent = String(fetchMock.mock.calls[0][1].body);
     expect(sent).not.toContain('ada@example.com');
@@ -83,7 +89,7 @@ describe('AiService.mapColumns', () => {
 
   it('limits each user to 30 calls per 10 minutes', async () => {
     global.fetch = answer({ date: null }) as any;
-    const svc = new AiService(config({ GEMINI_API_KEY: 'k' }));
+    const svc = withEnv({ GEMINI_API_KEY: 'k' });
     for (let i = 0; i < 30; i++) await svc.mapColumns('u9', 'expense', ['A'], []);
     await expect(svc.mapColumns('u9', 'expense', ['A'], [])).rejects.toThrow(/Too many AI requests/);
     // another user is unaffected
