@@ -40,13 +40,28 @@ export class AssetCategoryService {
     throw new HttpException(e instanceof Error ? e.message : String(e), HttpStatus.BAD_REQUEST);
   }
 
+  /** The cost account must be one of this entity's asset-type accounts. */
+  private async assertCostAccount(accountId: string | null | undefined, entityId: string) {
+    if (!accountId) return;
+    const account = await this.prisma.account.findFirst({
+      where: { id: accountId, entityId },
+      select: { subCategory: { select: { category: { select: { type: { select: { name: true } } } } } } },
+    });
+    if (!account) throw new HttpException('Asset account not found', HttpStatus.BAD_REQUEST);
+    if (account.subCategory?.category?.type?.name !== 'Assets') {
+      throw new HttpException('The asset account must be an Assets account', HttpStatus.BAD_REQUEST);
+    }
+  }
+
   async create(dto: CreateAssetCategoryDto, entityId: string, groupId: string) {
     try {
+      await this.assertCostAccount(dto.costAccountId, entityId);
       const data = await this.prisma.assetCategory.create({
         data: {
           name: dto.name.trim(),
           depreciationRate: dto.depreciationRate,
           description: dto.description,
+          costAccountId: dto.costAccountId ?? null,
           entityId,
           groupId,
         },
@@ -75,6 +90,7 @@ export class AssetCategoryService {
     try {
       const existing = await this.prisma.assetCategory.findFirst({ where: { id, entityId } });
       if (!existing) throw new HttpException('Asset category not found', HttpStatus.NOT_FOUND);
+      await this.assertCostAccount(dto.costAccountId, entityId);
       const data = await this.prisma.assetCategory.update({
         where: { id },
         data: { ...dto, name: dto.name?.trim() },
@@ -152,6 +168,7 @@ export class AssetCategoryService {
           { ...asset, ratePercent: key ? rateById.get(key)! : null },
           fy,
           fy.yearEnd,
+          fy.asOf,
         );
         if (!result) continue; // bought after this fiscal year ends
 

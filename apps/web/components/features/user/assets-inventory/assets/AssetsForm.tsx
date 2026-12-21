@@ -7,6 +7,8 @@ import { Loader2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { NumberInput } from "@/components/ui/number-input";
+import { Switch } from "@/components/ui/switch";
+import { SearchableCombobox } from "@/components/ui/searchable-combobox";
 import {
   Form,
   FormControl,
@@ -34,6 +36,7 @@ import { MODAL } from "@/lib/data/modal-data";
 import { useEntityCurrencySymbol } from "@/lib/api/hooks/useCurrencyFormat";
 import { assetsSchema } from "./utils/schema";
 import { formatDate, toDateInput } from "./utils/format";
+import { useAssetAccounts } from "./utils/useAssetAccounts";
 
 type AssetFormData = z.infer<typeof assetsSchema>;
 
@@ -50,6 +53,7 @@ export default function AssetsForm({ assets, isEditMode = false }: AssetsFormPro
 
   const { data: categoriesRes, isLoading: categoriesLoading } = useAssetCategories();
   const categories = categoriesRes?.data ?? [];
+  const { paymentAccounts, isLoading: accountsLoading } = useAssetAccounts();
   // Shared cache with the categories view; only needed for the fiscal year start
   const { data: scheduleRes } = useAssetDepreciationSchedule();
   const fiscalYearStart = scheduleRes?.data?.fiscalYear?.start;
@@ -63,8 +67,14 @@ export default function AssetsForm({ assets, isEditMode = false }: AssetsFormPro
       purchaseCost: assets?.purchaseCost ?? undefined,
       purchaseDate: toDateInput(assets?.purchaseDate),
       openingAccumulatedDepreciation: assets?.openingAccumulatedDepreciation ?? undefined,
+      autoPost: false,
+      paymentAccountId: "",
     },
   });
+
+  const autoPost = form.watch("autoPost");
+  const selectedCategory = categories.find((c) => c.id === form.watch("categoryId"));
+  const categoryHasAccount = !!selectedCategory?.costAccountId;
 
   const purchaseDate = form.watch("purchaseDate");
   // Carried-over depreciation only applies to assets bought before this fiscal year
@@ -85,6 +95,10 @@ export default function AssetsForm({ assets, isEditMode = false }: AssetsFormPro
         isPriorYearAsset && values.openingAccumulatedDepreciation !== undefined
           ? Math.round(values.openingAccumulatedDepreciation)
           : null,
+      // Posting happens once, when the asset is created (existing assets use "Post to ledger")
+      ...(!isEditMode && values.autoPost
+        ? { autoPost: true, paymentAccountId: values.paymentAccountId }
+        : {}),
     };
     if (isEditMode && assets?.id) {
       updateAsset.mutate({ id: assets.id, data: payload });
@@ -235,6 +249,59 @@ export default function AssetsForm({ assets, isEditMode = false }: AssetsFormPro
               </FormItem>
             )}
           />
+        )}
+
+        {!isEditMode && (
+          <div className="space-y-3 rounded-lg border p-3">
+            <FormField
+              control={form.control}
+              name="autoPost"
+              render={({ field }) => (
+                <FormItem className="flex items-center justify-between gap-4">
+                  <div>
+                    <FormLabel className="font-semibold">Post to ledger</FormLabel>
+                    <FormDescription>
+                      Debit the category&apos;s asset account and credit the account it was paid
+                      from, dated the purchase date.
+                    </FormDescription>
+                  </div>
+                  <FormControl>
+                    <Switch checked={!!field.value} onCheckedChange={field.onChange} />
+                  </FormControl>
+                </FormItem>
+              )}
+            />
+
+            {autoPost && !categoryHasAccount && selectedCategory && (
+              <p className="text-sm text-amber-700">
+                &quot;{selectedCategory.name}&quot; has no asset account yet. Set one under Asset
+                Categories before posting.
+              </p>
+            )}
+
+            {autoPost && (
+              <FormField
+                control={form.control}
+                name="paymentAccountId"
+                render={({ field }) => (
+                  <FormItem>
+                    <FormLabel className="font-semibold">
+                      Paid from (credit account) <span className="text-red-500">*</span>
+                    </FormLabel>
+                    <SearchableCombobox
+                      options={paymentAccounts}
+                      value={field.value}
+                      onChange={field.onChange}
+                      isLoading={accountsLoading}
+                      placeholder="Select bank, cash or other account"
+                      searchPlaceholder="Search accounts..."
+                    />
+                    <FormMessage />
+                  </FormItem>
+                )}
+              />
+            )}
+          </div>
         )}
 
         <div className="flex justify-end gap-2 border-t pt-4">

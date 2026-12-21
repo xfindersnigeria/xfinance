@@ -9,6 +9,7 @@ import ConfirmationForm from "@/components/local/shared/ConfirmationForm";
 import { MODULES } from "@/lib/types/enums";
 import ManualJournalHeader from "./ManualJournalHeader";
 import ManualJournalForm from "./ManualJournalForm";
+import JournalDetail from "./JournalDetail";
 import { CustomTable } from "@/components/local/custom/custom-table";
 import { getManualJournalColumns } from "./ManualJournalColumn";
 import { useDebounce } from "use-debounce";
@@ -52,7 +53,8 @@ export default function ManualJournal() {
     }
   };
 
-  const manualJournalColumns = getManualJournalColumns(handlePostClick);
+  const [viewJournalId, setViewJournalId] = React.useState<string | null>(null);
+  const manualJournalColumns = getManualJournalColumns(handlePostClick, setViewJournalId);
   const selectedJournal = journalData.find((j: any) => j.id === selectedJournalId);
 
   return (
@@ -71,6 +73,8 @@ export default function ManualJournal() {
         onSearchChange={handleSearchChange}
         display={{ searchComponent: true }}
       />
+
+      <JournalDetail journalId={viewJournalId} onClose={() => setViewJournalId(null)} />
 
       <CustomModal
         title="Post Journal Entry"

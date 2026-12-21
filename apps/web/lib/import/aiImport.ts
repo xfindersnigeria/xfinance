@@ -1,0 +1,126 @@
+import * as XLSX from "xlsx";
+import { apiClient } from "@/lib/api/client";
+
+/** What an import screen needs from the uploaded table (must match the server's ai-targets) */
+export type ImportPurpose = "expense" | "income" | "asset" | "statement";
+
+export interface SheetTable {
+  headers: string[];
+  rows: (string | number)[][];
+  /** Problems found while reading (e.g. a PDF whose rows do not add up) */
+  warnings: string[];
+  /** True when the table was read out of a PDF by AI, so it needs a closer look */
+  fromPdf: boolean;
+}
+
+export const MAX_UPLOAD_BYTES = 10 * 1024 * 1024;
+export const MAX_PDF_BYTES = 8 * 1024 * 1024;
+
+export const isPdf = (file: File) => /\.pdf$/i.test(file.name) || file.type === "application/pdf";
+
+/** CSV / Excel -> headers + rows (first sheet, first row = headers) */
+export function fileToSheetRows(file: File): Promise<{ headers: string[]; rows: (string | number)[][] }> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = (e) => {
+      try {
+        const wb = XLSX.read(e.target?.result, { type: "array", cellDates: false });
+        const ws = wb.Sheets[wb.SheetNames[0]];
+        const raw: any[][] = XLSX.utils.sheet_to_json(ws, { header: 1, defval: "" });
+        if (!raw.length) {
+          resolve({ headers: [], rows: [] });
+          return;
+        }
+        const headers = (raw[0] as any[]).map((h) => String(h ?? "").trim());
+        const rows = raw.slice(1).map((r) =>
+          headers.map((_, i) => {
+            const v = (r as any[])[i];
+            return v === null || v === undefined ? "" : v;
+          }),
+        );
+        resolve({ headers, rows });
+      } catch (err) {
+        reject(err);
+      }
+    };
+    reader.onerror = reject;
+    reader.readAsArrayBuffer(file);
+  });
+}
+
+/** Read a table out of a PDF on the server (AI). The caller must have the user's consent. */
+async function extractPdfTable(file: File, purpose: ImportPurpose): Promise<SheetTable> {
+  const body = new FormData();
+  body.append("purpose", purpose);
+  body.append("file", file);
+  const res = await apiClient<{ headers: string[]; rows: (string | number)[][]; warnings: string[] }>(
+    "ai/extract-table",
+    { method: "POST", body },
+  );
+  return { headers: res.headers, rows: res.rows, warnings: res.warnings ?? [], fromPdf: true };
+}
+
+/** CSV, Excel or (with consent) PDF -> one table shape for every import screen */
+export async function loadTable(
+  file: File,
+  purpose: ImportPurpose,
+  options: { pdfAllowed: boolean },
+): Promise<SheetTable> {
+  if (isPdf(file)) {
+    if (!options.pdfAllowed) throw new Error("Accept the AI notice to upload a PDF");
+    if (file.size > MAX_PDF_BYTES) throw new Error("PDF too large - max 8MB");
+    return extractPdfTable(file, purpose);
+  }
+  if (!/\.(csv|xlsx|xls)$/i.test(file.name)) {
+    throw new Error("Only CSV, Excel (.xlsx, .xls) or PDF files are supported");
+  }
+  if (file.size > MAX_UPLOAD_BYTES) throw new Error("File too large - max 10MB");
+  const { headers, rows } = await fileToSheetRows(file);
+  return { headers, rows, warnings: [], fromPdf: false };
+}
+
+/**
+ * Ask the AI which column holds each field. Returns {} when AI is off or fails -
+ * the caller's built-in matching still applies, so this never blocks an import.
+ */
+export async function suggestMapping(
+  purpose: ImportPurpose,
+  headers: string[],
+  rows: (string | number)[][],
+): Promise<Record<string, string>> {
+  try {
+    const res = await apiClient<{ mapping: Record<string, string | null>; source: string }>(
+      "ai/map-columns",
+      {
+        method: "POST",
+        body: JSON.stringify({ purpose, headers, sampleRows: rows.slice(0, 5) }),
+      },
+    );
+    const out: Record<string, string> = {};
+    for (const [key, header] of Object.entries(res.mapping ?? {})) {
+      if (header && headers.includes(header)) out[key] = header;
+    }
+    return out;
+  } catch {
+    return {};
+  }
+}
+
+/**
+ * Combine the built-in header matching with the AI's suggestion: the AI wins
+ * where it has an answer, the built-in match fills the rest.
+ */
+export function mergeMapping<K extends string>(
+  keys: readonly K[],
+  headers: string[],
+  heuristic: (header: string) => K | "",
+  ai: Record<string, string>,
+): Record<K, string> {
+  const out = Object.fromEntries(keys.map((k) => [k, ""])) as Record<K, string>;
+  for (const h of headers) {
+    const k = heuristic(h);
+    if (k && !out[k]) out[k] = h;
+  }
+  for (const k of keys) if (ai[k]) out[k] = ai[k];
+  return out;
+}

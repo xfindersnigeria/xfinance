@@ -14,6 +14,11 @@ export default function OpeningBalance() {
   const [debouncedSearchTerm] = useDebounce(searchTerm, 300);
   const [page, setPage] = React.useState(1);
   const pageSize = 10;
+  const [correcting, setCorrecting] = React.useState<any | null>(null);
+  const handleCorrect = (row: any) => {
+    setCorrecting(row);
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  };
 
   const { data: accountsResponse, isLoading: accountsLoading } = useAccounts({
     search: debouncedSearchTerm,
@@ -40,12 +45,17 @@ export default function OpeningBalance() {
     <div className="space-y-4">
       <OpeningBalanceHeader loading={accountsLoading} />
 
-      <OpeningBalanceForm accounts={accountsData} onSuccess={() => {}} />
+      <OpeningBalanceForm
+        key={correcting?.id ?? "new"}
+        accounts={accountsData}
+        correcting={correcting}
+        onSuccess={() => setCorrecting(null)}
+      />
 
       <CustomTable
         searchPlaceholder="Search opening balances..."
         tableTitle="Opening Balances History"
-        columns={createOpeningBalanceColumns(sym)}
+        columns={createOpeningBalanceColumns(sym, handleCorrect)}
         data={openingBalancesData as any}
         pageSize={10}
         loading={balancesLoading}

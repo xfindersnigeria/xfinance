@@ -1,0 +1,415 @@
+/**
+ * Integration test for the ledger-critical flows: manual journal posting and
+ * reversal, and opening-balance correction. Runs against a REAL Postgres, so it
+ * is skipped unless TEST_DATABASE_URL points at a disposable database that has
+ * had `prisma migrate deploy` applied:
+ *
+ *   TEST_DATABASE_URL=postgresql://postgres@localhost:5432/xf_test npx jest ledger-flows
+ *
+ * It creates its own group/entity/accounts and deletes them afterwards.
+ */
+import { BadRequestException } from '@nestjs/common';
+
+const TEST_DB = process.env.TEST_DATABASE_URL;
+const d = TEST_DB ? describe : describe.skip;
+
+d('ledger flows (integration)', () => {
+  let prisma: any;
+  let journals: any;
+  let processor: any;
+  let openingBalances: any;
+  let assets: any;
+  let posting: any;
+  const queued: any[] = [];
+
+  let groupId: string;
+  let entityId: string;
+  const acct: Record<string, string> = {};
+  const sfx = Date.now().toString(36);
+
+  const bal = async (id: string) =>
+    (await prisma.account.findUnique({ where: { id } })).balance as number;
+
+  /** Run every queued posting job through the real processor handler */
+  const drain = async () => {
+    while (queued.length) {
+      const job = queued.shift();
+      await processor.handleManualJournalPosting({ id: 'test', data: job });
+    }
+  };
+
+  beforeAll(async () => {
+    process.env.DATABASE_URL = TEST_DB;
+    const { PrismaService } = await import('@/prisma/prisma.service');
+    const { JournalService } = await import('@/accounts/journal/journal.service');
+    const { BullmqProcessor } = await import('@/bullmq/bullmq.processor');
+    const { OpeningBalanceService } = await import(
+      '@/accounts/opening-balance/opening-balance.service'
+    );
+
+    prisma = new PrismaService();
+    await prisma.$connect();
+    const cache = { invalidateEntityDashboardCache: async () => undefined } as any;
+    const bullmq = {
+      addJob: async (_name: string, data: any) => void queued.push(data),
+    } as any;
+    journals = new JournalService(prisma, bullmq, cache);
+    processor = new BullmqProcessor(prisma, {} as any, cache, {} as any);
+    openingBalances = new OpeningBalanceService(prisma, cache);
+    const { AssetPostingService } = await import('@/assets-inventory/asset/asset-posting.service');
+    const { AssetService } = await import('@/assets-inventory/asset/asset.service');
+    posting = new AssetPostingService(prisma);
+    assets = new AssetService(prisma, posting);
+
+    const group = await prisma.group.create({
+      data: {
+        name: `G ${sfx}`, legalName: 'G', logo: {}, taxId: '1', industry: 'x',
+        address: 'a', city: 'c', province: 'p', postalCode: '1', country: 'NG',
+        email: `g${sfx}@t.co`, phone: '1', subdomain: `g${sfx}`,
+      },
+    });
+    groupId = group.id;
+    const entity = await prisma.entity.create({
+      data: { name: `E ${sfx}`, groupId },
+    });
+    entityId = entity.id;
+
+    const mk = async (typeName: string, code: string, accName: string, accCode: string) => {
+      const type =
+        (await prisma.accountType.findFirst({ where: { name: typeName } })) ??
+        (await prisma.accountType.create({ data: { code: `T${typeName}${sfx}`, name: typeName } }));
+      const cat = await prisma.accountCategory.create({
+        data: { code: `C${code}${sfx}`, name: typeName, groupId, typeId: type.id },
+      });
+      const sub = await prisma.accountSubCategory.create({
+        data: { code: `S${code}${sfx}`, name: typeName, categoryId: cat.id, groupId },
+      });
+      const a = await prisma.account.create({
+        data: { name: accName, code: accCode, description: accName, entityId, groupId, subCategoryId: sub.id },
+      });
+      acct[accName] = a.id;
+    };
+    await mk('Assets', '1', 'Bank', '1000');
+    await mk('Revenue', '4', 'Sales', '4000');
+    await mk('Equity', '3', 'Opening Balance Equity', '3140-01');
+    await mk('Assets', '12', 'Vehicles', '1230-01');
+    await mk('Assets', '13', 'Accumulated Depreciation', '1250-01');
+    await mk('Expenses', '5', 'Depreciation Expense', '5260-01');
+  });
+
+  afterAll(async () => {
+    if (!prisma) return;
+    await prisma.accountTransaction.deleteMany({ where: { entityId } });
+    await prisma.assetDepreciationRun.deleteMany({ where: { entityId } });
+    await prisma.asset.deleteMany({ where: { entityId } });
+    await prisma.assetCategory.deleteMany({ where: { entityId } });
+    await prisma.openingBalanceItem.deleteMany({ where: { openingBalance: { entityId } } });
+    await prisma.openingBalance.updateMany({ where: { entityId }, data: { reversalOfId: null } });
+    await prisma.openingBalance.deleteMany({ where: { entityId } });
+    await prisma.journal.updateMany({ where: { entityId }, data: { reversalOfId: null } });
+    await prisma.journal.deleteMany({ where: { entityId } });
+    await prisma.account.deleteMany({ where: { entityId } });
+    await prisma.accountSubCategory.deleteMany({ where: { groupId } });
+    await prisma.accountCategory.deleteMany({ where: { groupId } });
+    await prisma.entity.deleteMany({ where: { id: entityId } });
+    await prisma.group.deleteMany({ where: { id: groupId } });
+    await prisma.$disconnect();
+  });
+
+  describe('manual journal', () => {
+    let journalId: string;
+    const lines = () => [
+      { accountId: acct['Bank'], description: 'Cash sale', debit: 1000, credit: 0 },
+      { accountId: acct['Sales'], description: 'Cash sale', debit: 0, credit: 1000 },
+    ];
+
+    it('posts on the journal date, atomically, and only once', async () => {
+      const j = await journals.create({
+        description: 'Sale', date: '2026-01-15', lines: lines(), entityId, groupId,
+      });
+      journalId = j.id;
+      const job = queued[0];
+      await drain();
+      expect(await bal(acct['Bank'])).toBe(1000);
+      expect(await bal(acct['Sales'])).toBe(1000);
+
+      const txns = await prisma.accountTransaction.findMany({ where: { relatedEntityId: journalId } });
+      expect(txns).toHaveLength(2);
+      expect(txns.every((t: any) => t.date.toISOString().startsWith('2026-01-15'))).toBe(true);
+
+      // A duplicated / retried job must not post again
+      await processor.handleManualJournalPosting({ id: 'dup', data: job });
+      expect(await bal(acct['Bank'])).toBe(1000);
+    });
+
+    it('refuses to edit or delete a posted journal', async () => {
+      await expect(journals.update(journalId, { description: 'x' }, entityId)).rejects.toThrow(BadRequestException);
+      await expect(journals.remove(journalId, entityId)).rejects.toThrow(BadRequestException);
+    });
+
+    it('returns each leg with its account name and totals', async () => {
+      const detail = await journals.findOneDetailed(journalId, entityId);
+      expect(detail.lines.map((l: any) => l.accountName)).toEqual(['Bank', 'Sales']);
+      expect(detail.totalDebit).toBe(1000);
+      expect(detail.totalCredit).toBe(1000);
+    });
+
+    it('reverses to zero, links both entries, and only once', async () => {
+      const reversal = await journals.reverse(journalId, entityId, groupId, { reason: 'wrong customer' });
+      await drain();
+      expect(await bal(acct['Bank'])).toBe(0);
+      expect(await bal(acct['Sales'])).toBe(0);
+
+      const original = await prisma.journal.findUnique({ where: { id: journalId } });
+      expect(original.status).toBe('Reversed');
+      expect(original.reversalReason).toBe('wrong customer');
+      expect(reversal.reversalOfId).toBe(journalId);
+
+      await expect(journals.reverse(journalId, entityId, groupId, {})).rejects.toThrow(/already been reversed/);
+      await expect(journals.reverse(reversal.id, entityId, groupId, {})).rejects.toThrow(/cannot itself be reversed/);
+
+      const detail = await journals.findOneDetailed(journalId, entityId);
+      expect(detail.reversedBy.id).toBe(reversal.id);
+    });
+
+    it('rejects an unbalanced edit of a draft', async () => {
+      const draft = await journals.create({
+        description: 'Draft', date: '2026-02-01', status: 'Draft', lines: lines(), entityId, groupId,
+      });
+      await expect(
+        journals.update(
+          draft.id,
+          { lines: [{ accountId: acct['Bank'], description: 'x', debit: 5, credit: 0 }] } as any,
+          entityId,
+        ),
+      ).rejects.toThrow(/not balanced/);
+    });
+  });
+
+  describe('opening balance correction', () => {
+    let obId: string;
+    const ob = (amount: number) => ({
+      date: new Date('2026-01-01'),
+      items: [{ accountId: acct['Bank'], debit: amount, credit: 0 }],
+    });
+
+    it('creates, then corrects atomically (reverse + repost)', async () => {
+      const created = await openingBalances.createOpeningBalance(entityId, groupId, ob(5000) as any);
+      obId = created.id;
+      expect(await bal(acct['Bank'])).toBe(5000);
+      expect(await bal(acct['Opening Balance Equity'])).toBe(5000);
+
+      const corrected = await openingBalances.correctOpeningBalance(obId, entityId, groupId, {
+        ...ob(7000), reason: 'typo',
+      } as any);
+      expect(await bal(acct['Bank'])).toBe(7000);
+      expect(await bal(acct['Opening Balance Equity'])).toBe(7000);
+      expect(corrected.status).toBe('Finalized');
+      expect((await prisma.openingBalance.findUnique({ where: { id: obId } })).status).toBe('Reversed');
+
+      // Posted on the opening date so period reports include it
+      const t = await prisma.accountTransaction.findFirst({
+        where: { relatedEntityId: corrected.id, accountId: acct['Bank'] },
+      });
+      expect(t.date.toISOString().startsWith('2026-01-01')).toBe(true);
+
+      obId = corrected.id;
+    });
+
+    it('cannot be reversed twice at the same time', async () => {
+      const results = await Promise.allSettled([
+        openingBalances.reverseOpeningBalance(obId, entityId, groupId, { reason: 'a' }),
+        openingBalances.reverseOpeningBalance(obId, entityId, groupId, { reason: 'b' }),
+      ]);
+      expect(results.filter((r) => r.status === 'fulfilled')).toHaveLength(1);
+      expect(await bal(acct['Bank'])).toBe(0);
+      // put it back for the next test
+      const again = await openingBalances.createOpeningBalance(entityId, groupId, ob(7000) as any);
+      obId = again.id;
+    });
+
+    it('blocks a correction once the account has had activity, and changes nothing', async () => {
+      await journals.create({
+        description: 'Later sale', date: '2026-03-01', entityId, groupId,
+        lines: [
+          { accountId: acct['Bank'], description: 's', debit: 100, credit: 0 },
+          { accountId: acct['Sales'], description: 's', debit: 0, credit: 100 },
+        ],
+      });
+      await drain();
+      const before = await bal(acct['Bank']);
+
+      await expect(
+        openingBalances.correctOpeningBalance(obId, entityId, groupId, { ...ob(9000), reason: 'x' } as any),
+      ).rejects.toThrow(/adjusting journal/);
+
+      expect(await bal(acct['Bank'])).toBe(before);
+      expect((await prisma.openingBalance.findUnique({ where: { id: obId } })).status).toBe('Finalized');
+    });
+  });
+  describe('fixed assets', () => {
+    const now = new Date();
+    // Bought on the 1st of the year before last: 10%/yr on 1,200,000 = 10,000 a month
+    const purchase = `${now.getUTCFullYear() - 2}-01-01`;
+    let categoryId: string;
+    let assetId: string;
+    let purchaseJournalId: string;
+
+    const prev = (() => {
+      const idx = now.getUTCFullYear() * 12 + now.getUTCMonth() - 1;
+      return { year: Math.floor(idx / 12), month: (idx % 12) + 1 };
+    })();
+
+    it('posts the purchase on creation: Dr asset account, Cr the chosen account', async () => {
+      const cat = await prisma.assetCategory.create({
+        data: { name: 'Vehicles', depreciationRate: 10, costAccountId: acct['Vehicles'], entityId, groupId },
+      });
+      categoryId = cat.id;
+      const bankBefore = await bal(acct['Bank']);
+
+      const asset = await assets.create(
+        {
+          name: 'Hilux', categoryId, purchaseDate: purchase, purchaseCost: 1_200_000,
+          autoPost: true, paymentAccountId: acct['Bank'],
+        },
+        entityId, 'user', groupId,
+      );
+      assetId = asset.id;
+      purchaseJournalId = asset.journalId;
+      expect(asset.journalId).toBeTruthy();
+      expect(await bal(acct['Vehicles'])).toBe(1_200_000);
+      expect(await bal(acct['Bank'])).toBe(bankBefore - 1_200_000);
+    });
+
+    it('does not create the asset when the posting cannot be made', async () => {
+      const cat = await prisma.assetCategory.create({
+        data: { name: 'No account', depreciationRate: 10, entityId, groupId },
+      });
+      await expect(
+        assets.create(
+          { name: 'Orphan', categoryId: cat.id, purchaseDate: purchase, purchaseCost: 500, autoPost: true, paymentAccountId: acct['Bank'] },
+          entityId, 'user', groupId,
+        ),
+      ).rejects.toThrow(/asset account/);
+      expect(await prisma.asset.count({ where: { entityId, name: 'Orphan' } })).toBe(0);
+    });
+
+    it('locks cost and blocks deletion while the asset is posted', async () => {
+      await expect(assets.update(assetId, { purchaseCost: 5 }, entityId)).rejects.toThrow(/posted to the ledger/);
+      await expect(assets.remove(assetId, entityId)).rejects.toThrow(/posted to the ledger/);
+      // Non-financial edits are still fine
+      await expect(assets.update(assetId, { name: 'Hilux 2' }, entityId)).resolves.toBeDefined();
+    });
+
+    it('posts one closed month of depreciation, once', async () => {
+      const r = await posting.runMonth(entityId, groupId, prev.year, prev.month);
+      expect(r.amount).toBe(10_000);
+      expect(await bal(acct['Depreciation Expense'])).toBe(10_000);
+      // contra-asset: the credit lowers an asset-type balance
+      expect(await bal(acct['Accumulated Depreciation'])).toBe(-10_000);
+
+      await expect(posting.runMonth(entityId, groupId, prev.year, prev.month)).rejects.toThrow(/already been posted/);
+      expect(await bal(acct['Depreciation Expense'])).toBe(10_000);
+    });
+
+    it('refuses an unfinished month and a double-click race posts once', async () => {
+      await expect(
+        posting.runMonth(entityId, groupId, now.getUTCFullYear(), now.getUTCMonth() + 1),
+      ).rejects.toThrow(/has ended/);
+
+      const idx = prev.year * 12 + prev.month - 2;
+      const other = { year: Math.floor(idx / 12), month: (idx % 12) + 1 };
+      const results = await Promise.allSettled([
+        posting.runMonth(entityId, groupId, other.year, other.month),
+        posting.runMonth(entityId, groupId, other.year, other.month),
+      ]);
+      expect(results.filter((r) => r.status === 'fulfilled')).toHaveLength(1);
+      expect(await bal(acct['Depreciation Expense'])).toBe(20_000);
+    });
+
+    it('lists posted runs and does not offer posted months again', async () => {
+      const o = await posting.getOverview(entityId);
+      expect(o.runs.length).toBeGreaterThanOrEqual(2);
+      expect(o.pending.some((p: any) => p.year === prev.year && p.month === prev.month)).toBe(false);
+    });
+
+    it('cannot reverse a depreciation journal, but reversing the purchase un-posts the asset', async () => {
+      const run = await prisma.assetDepreciationRun.findFirst({ where: { entityId } });
+      await expect(journals.reverse(run.journalId, entityId, groupId, {})).rejects.toThrow(/depreciation run/);
+
+      await journals.reverse(purchaseJournalId, entityId, groupId, { reason: 'wrong account' });
+      await drain();
+      const asset = await prisma.asset.findUnique({ where: { id: assetId } });
+      expect(asset.journalId).toBeNull();
+      expect(await bal(acct['Vehicles'])).toBe(0);
+      // ...so it can now be posted again or deleted
+      await expect(assets.remove(assetId, entityId)).resolves.toBeDefined();
+    });
+  });
+  describe('asset bulk import', () => {
+    let importCat: string;
+    const date = `${new Date().getUTCFullYear() - 2}-01-01`;
+
+    it('imports good rows, reports bad ones, and a retry creates nothing twice', async () => {
+      const cat = await prisma.assetCategory.create({
+        data: { name: 'Import Vehicles', depreciationRate: 20, costAccountId: acct['Vehicles'], entityId, groupId },
+      });
+      importCat = cat.id;
+      const body = {
+        importId: 'imp-test-1',
+        items: [
+          { key: '2', name: 'Van', category: 'import vehicles', purchaseDate: date, purchaseCost: 1000 },
+          { key: '3', name: 'Bad date', category: 'Import Vehicles', purchaseDate: 'soon', purchaseCost: 10 },
+          { key: '4', name: 'Bad cat', category: 'Spaceships', purchaseDate: date, purchaseCost: 10 },
+          { key: '5', name: 'Free', category: '', purchaseDate: date, purchaseCost: 0 },
+        ],
+      };
+      const first = await assets.bulkImport(body, entityId, groupId);
+      expect(first.imported).toBe(1);
+      expect(first.failed.map((f: any) => f.row).sort()).toEqual(['3', '4', '5']);
+
+      const again = await assets.bulkImport(body, entityId, groupId);
+      expect(again.imported).toBe(0);
+      expect(again.alreadyImported).toBe(1);
+      expect(await prisma.asset.count({ where: { entityId, categoryId: importCat } })).toBe(1);
+    });
+
+    it('posts each imported asset once, even when the import is retried', async () => {
+      const before = await bal(acct['Vehicles']);
+      const body = {
+        importId: 'imp-test-2',
+        autoPost: true,
+        paymentAccountId: acct['Bank'],
+        items: [
+          { key: '2', name: 'Truck A', category: 'Import Vehicles', purchaseDate: date, purchaseCost: 3000 },
+          { key: '3', name: 'Truck B', category: 'Import Vehicles', purchaseDate: date, purchaseCost: 2000 },
+        ],
+      };
+      const first = await assets.bulkImport(body, entityId, groupId);
+      expect(first.posted).toBe(2);
+      expect(await bal(acct['Vehicles'])).toBe(before + 5000);
+
+      const again = await assets.bulkImport(body, entityId, groupId);
+      expect(again.posted).toBe(0);
+      expect(await bal(acct['Vehicles'])).toBe(before + 5000);
+    });
+
+    it('rejects a posting import for a category with no asset account, row by row', async () => {
+      await prisma.assetCategory.create({
+        data: { name: 'No Acct Import', depreciationRate: 10, entityId, groupId },
+      });
+      const r = await assets.bulkImport(
+        {
+          importId: 'imp-test-3',
+          autoPost: true,
+          paymentAccountId: acct['Bank'],
+          items: [{ key: '2', name: 'X', category: 'No Acct Import', purchaseDate: date, purchaseCost: 10 }],
+        },
+        entityId,
+        groupId,
+      );
+      expect(r.imported).toBe(0);
+      expect(r.failed[0].message).toMatch(/no asset account/);
+    });
+  });
+});

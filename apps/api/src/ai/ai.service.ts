@@ -1,0 +1,232 @@
+import {
+  BadGatewayException,
+  HttpException,
+  HttpStatus,
+  Injectable,
+  Logger,
+  ServiceUnavailableException,
+} from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
+import { AI_TARGETS, AiPurpose } from './ai-targets';
+import { redactCell, redactRows } from './redact.util';
+
+const API_BASE = 'https://generativelanguage.googleapis.com/v1beta/models';
+const TIMEOUT_MS = 45_000;
+
+export interface ColumnMapping {
+  /** target field -> the uploaded header that holds it (null when no column fits) */
+  mapping: Record<string, string | null>;
+  /** 'ai' when the model answered, 'none' when AI is off or failed (caller falls back) */
+  source: 'ai' | 'none';
+}
+
+export interface ExtractedTable {
+  headers: string[];
+  rows: (string | number)[][];
+  warnings: string[];
+}
+
+/**
+ * Thin wrapper over the Gemini API. The AI layer only ever *suggests*: column
+ * choices and extracted rows come back to the user for review, and every row
+ * still passes the same validation as a hand-typed one before anything is saved.
+ *
+ * The API key is read from GEMINI_API_KEY and sent in a header (never in the
+ * URL). Neither the key nor any document content is logged.
+ */
+@Injectable()
+export class AiService {
+  private readonly logger = new Logger(AiService.name);
+  private readonly calls = new Map<string, number[]>();
+
+  constructor(private readonly config: ConfigService) {}
+
+  private get apiKey(): string | undefined {
+    return this.config.get<string>('GEMINI_API_KEY') || undefined;
+  }
+
+  private get model(): string {
+    return this.config.get<string>('GEMINI_MODEL') || 'gemini-2.5-flash';
+  }
+
+  get enabled(): boolean {
+    return !!this.apiKey;
+  }
+
+  /** Small per-user limit so one user cannot run up the AI bill: 30 calls / 10 minutes */
+  private throttle(userId: string) {
+    const now = Date.now();
+    const recent = (this.calls.get(userId) ?? []).filter((t) => now - t < 10 * 60_000);
+    if (recent.length >= 30) {
+      throw new HttpException(
+        'Too many AI requests. Please wait a few minutes and try again.',
+        HttpStatus.TOO_MANY_REQUESTS,
+      );
+    }
+    recent.push(now);
+    this.calls.set(userId, recent);
+  }
+
+  private async generate(parts: unknown[]): Promise<unknown> {
+    const key = this.apiKey;
+    if (!key) throw new ServiceUnavailableException('AI is not configured on this server');
+
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), TIMEOUT_MS);
+    try {
+      const res = await fetch(`${API_BASE}/${this.model}:generateContent`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key },
+        body: JSON.stringify({
+          contents: [{ role: 'user', parts }],
+          generationConfig: { temperature: 0, responseMimeType: 'application/json' },
+        }),
+        signal: controller.signal,
+      });
+      if (!res.ok) {
+        // status only: the response body can echo the request
+        this.logger.warn(`Gemini request failed with status ${res.status}`);
+        throw new BadGatewayException('The AI service could not process this request');
+      }
+      const body: any = await res.json();
+      const text: string | undefined = body?.candidates?.[0]?.content?.parts?.[0]?.text;
+      if (!text) throw new BadGatewayException('The AI service returned an empty answer');
+      try {
+        return JSON.parse(text);
+      } catch {
+        throw new BadGatewayException('The AI service returned an unreadable answer');
+      }
+    } catch (e) {
+      if (e instanceof HttpException) throw e;
+      this.logger.warn(`Gemini request error: ${(e as Error)?.name ?? 'unknown'}`);
+      throw new BadGatewayException('The AI service is unavailable right now');
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  /**
+   * Match an uploaded table's columns to the fields an import needs. Only the
+   * headers and a few masked sample rows are sent.
+   */
+  async mapColumns(
+    userId: string,
+    purpose: AiPurpose,
+    headers: string[],
+    sampleRows: unknown[][],
+  ): Promise<ColumnMapping> {
+    if (!this.enabled) return { mapping: {}, source: 'none' };
+    this.throttle(userId);
+
+    const cleanHeaders = headers.map((h) => redactCell(h));
+    const targets = AI_TARGETS[purpose];
+    const prompt = [
+      'You match the columns of an uploaded finance spreadsheet to the fields an import needs.',
+      'Columns are given by header and a few sample rows (some values are masked).',
+      'For each target field, answer with the EXACT header of the column that holds it, or null if no column clearly does.',
+      'Use each column for at most one field. Never invent a header. Prefer null over a guess.',
+      '',
+      'Target fields:',
+      ...targets.map((t) => `- ${t.key}: ${t.description}${t.required ? ' (required)' : ''}`),
+      '',
+      `Headers: ${JSON.stringify(cleanHeaders)}`,
+      `Sample rows (same column order): ${JSON.stringify(redactRows(sampleRows))}`,
+      '',
+      `Answer as JSON: an object with exactly these keys: ${targets.map((t) => t.key).join(', ')}.`,
+    ].join('\n');
+
+    const answer: any = await this.generate([{ text: prompt }]);
+
+    // Never trust the model: keep only known fields, real headers, one field per header.
+    const mapping: Record<string, string | null> = {};
+    const used = new Set<string>();
+    for (const t of targets) {
+      const raw = answer?.[t.key];
+      const idx = typeof raw === 'string' ? cleanHeaders.indexOf(raw) : -1;
+      if (idx >= 0 && !used.has(headers[idx])) {
+        mapping[t.key] = headers[idx];
+        used.add(headers[idx]);
+      } else {
+        mapping[t.key] = null;
+      }
+    }
+    return { mapping, source: 'ai' };
+  }
+
+  /**
+   * Read a table (a bank statement, an asset list...) out of a PDF. The whole
+   * document is sent to the model, so the caller must have shown the user the
+   * consent notice first.
+   */
+  async extractTable(
+    userId: string,
+    purpose: AiPurpose,
+    pdf: Buffer,
+  ): Promise<ExtractedTable> {
+    if (!this.enabled) throw new ServiceUnavailableException('AI is not configured on this server');
+    this.throttle(userId);
+
+    const targets = AI_TARGETS[purpose];
+    const prompt = [
+      'Extract the transaction/asset table from this PDF document.',
+      'Return every data row exactly as printed. Do not summarise, merge, skip or invent rows.',
+      'Skip page headers, footers, opening/closing balance summary lines and totals.',
+      `Use these column headers, in this order: ${targets.map((t) => t.key).join(', ')}.`,
+      'Leave a cell as an empty string when the document has no value for it.',
+      'Dates as YYYY-MM-DD when you can read them unambiguously, otherwise exactly as printed.',
+      'Amounts as plain numbers without currency symbols or thousands separators.',
+      purpose === 'statement'
+        ? 'Also include "openingBalance" and "closingBalance" (numbers, or null if not printed).'
+        : '',
+      '',
+      'Answer as JSON: {"rows": [ {<header>: value, ...}, ... ]' +
+        (purpose === 'statement' ? ', "openingBalance": number|null, "closingBalance": number|null' : '') +
+        '}',
+    ]
+      .filter(Boolean)
+      .join('\n');
+
+    const answer: any = await this.generate([
+      { inlineData: { mimeType: 'application/pdf', data: pdf.toString('base64') } },
+      { text: prompt },
+    ]);
+
+    const rawRows: any[] = Array.isArray(answer?.rows) ? answer.rows : [];
+    const headers = targets.map((t) => t.key);
+    const rows = rawRows.map((r) =>
+      headers.map((h) => {
+        const v = r?.[h];
+        return typeof v === 'number' || typeof v === 'string' ? v : '';
+      }),
+    );
+
+    const warnings: string[] = [];
+    if (rows.length === 0) warnings.push('No rows could be read from this PDF.');
+
+    // A statement's own balances must agree with the rows we extracted
+    if (purpose === 'statement' && rows.length) {
+      const opening = Number(answer?.openingBalance);
+      const closing = Number(answer?.closingBalance);
+      if (Number.isFinite(opening) && Number.isFinite(closing)) {
+        const di = headers.indexOf('debit');
+        const ci = headers.indexOf('credit');
+        const ai = headers.indexOf('amount');
+        const num = (v: unknown) => {
+          const n = Number(String(v ?? '').replace(/[^0-9.\-]/g, ''));
+          return Number.isFinite(n) ? n : 0;
+        };
+        const net = rows.reduce((sum, r) => {
+          if (ci >= 0 && di >= 0 && (r[ci] !== '' || r[di] !== '')) return sum + num(r[ci]) - num(r[di]);
+          return ai >= 0 ? sum + num(r[ai]) : sum;
+        }, 0);
+        if (Math.abs(opening + net - closing) > 0.5) {
+          warnings.push(
+            'The extracted rows do not add up to the statement’s closing balance. Check the rows against the PDF before importing.',
+          );
+        }
+      }
+    }
+
+    return { headers, rows, warnings };
+  }
+}

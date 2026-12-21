@@ -27,6 +27,7 @@ import {
   useBankAccount,
 } from "@/lib/api/hooks/useBanking";
 import { useEntityCurrencySymbol } from "@/lib/api/hooks/useCurrencyFormat";
+import { suggestMatches } from "@/lib/banking/autoMatch";
 import { apiClient } from "@/lib/api/client";
 
 interface ReconciliationPageProps {
@@ -243,50 +244,33 @@ export default function ReconciliationPage({ bankAccountId, reconcileId }: Recon
       .map((t) => ({ statementTransactionId: t.id, bookTransactionId: t.matchedBookId! })),
   });
 
-  // ─── Auto-match: amount + reference ───────────────────────────────────────
+  // ─── Auto-match: amount + direction, then date / reference / description ───
+  // One-to-one and only over rows not already matched. Every pair it ticks can be
+  // unticked by hand, and nothing is saved until the user saves or completes.
   const runAutoMatch = useCallback(() => {
     if (!statementTxs.length || !bookTxs.length) return;
 
-    const normalizeRef = (s: string) => s.trim().toLowerCase().replace(/\s+/g, "");
-    const usedBookIds = new Set(
-      statementTxs.filter((t) => t.matchedBookId).map((t) => t.matchedBookId!),
+    const pairs = suggestMatches(
+      statementTxs.filter((t) => !t.matched),
+      bookTxs.filter((t) => !t.matched && !t.matchedStatementId),
     );
-
-    let matchCount = 0;
-    const nextStmt = statementTxs.map((stmt) => {
-      if (stmt.matched && stmt.matchedBookId) return stmt;
-      const stmtRef = normalizeRef(stmt.reference);
-      const candidate = bookTxs.find((book) => {
-        if (usedBookIds.has(book.id)) return false;
-        const amountMatch = Math.abs(Math.abs(stmt.amount) - Math.abs(book.amount)) < 0.01;
-        if (!amountMatch) return false;
-        const bookRef = normalizeRef(book.reference);
-        if (stmtRef && bookRef) return stmtRef === bookRef;
-        return true;
-      });
-      if (!candidate) return stmt;
-      usedBookIds.add(candidate.id);
-      matchCount++;
-      return { ...stmt, matched: true, matchedBookId: candidate.id };
-    });
-
-    const matchedBookIds = new Set(
-      nextStmt.filter((t) => t.matchedBookId).map((t) => t.matchedBookId!),
-    );
-    const nextBook = bookTxs.map((book) =>
-      matchedBookIds.has(book.id)
-        ? { ...book, matched: true, matchedStatementId: nextStmt.find((s) => s.matchedBookId === book.id)?.id }
-        : book,
-    );
-
-    setStatementTxs(nextStmt);
-    setBookTxs(nextBook);
-
-    if (matchCount > 0) {
-      toast.success(`Auto-matched ${matchCount} transaction${matchCount !== 1 ? "s" : ""}`);
-    } else {
-      toast.info("No new matches found — ensure amounts and references match");
+    if (!pairs.length) {
+      toast.info("No new matches found - a match needs the same amount, in the same direction, within a few days");
+      return;
     }
+
+    const byStatement = new Map(pairs.map((p) => [p.statementId, p.bookId]));
+    const byBook = new Map(pairs.map((p) => [p.bookId, p.statementId]));
+    setStatementTxs((prev) =>
+      prev.map((t) => (byStatement.has(t.id) ? { ...t, matched: true, matchedBookId: byStatement.get(t.id) } : t)),
+    );
+    setBookTxs((prev) =>
+      prev.map((t) => (byBook.has(t.id) ? { ...t, matched: true, matchedStatementId: byBook.get(t.id) } : t)),
+    );
+    toast.success(
+      `Auto-matched ${pairs.length} transaction${pairs.length !== 1 ? "s" : ""} (same amount, close dates). Review the green rows and untick any that are wrong.`,
+      { duration: 8000 },
+    );
   }, [statementTxs, bookTxs]);
 
   // ─── Handlers ──────────────────────────────────────────────────────────────

@@ -24,6 +24,7 @@ export const MODAL = {
   JOURNAL_EDIT: "journal-edit",
   JOURNAL_DELETE: "journal-delete",
   JOURNAL_POST: "journal-post",
+  JOURNAL_VIEW: "journal-view",
 
   OPENING_BALANCE_REVERSE: "opening-balance-reverse",
 

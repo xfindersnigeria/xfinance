@@ -1,9 +1,12 @@
 import { Badge } from "@/components/ui/badge";
 import { Column } from "@/components/local/custom/custom-table";
-import { Check } from "lucide-react";
+import { Check, Eye } from "lucide-react";
 import { Button } from "@/components/ui/button";
 
-export const getManualJournalColumns = (onPostClick?: (journalId: string) => void): Column<any>[] => [
+export const getManualJournalColumns = (
+  onPostClick?: (journalId: string) => void,
+  onViewClick?: (journalId: string) => void,
+): Column<any>[] => [
   {
     key: "reference",
     title: "Entry #",
@@ -38,10 +41,17 @@ export const getManualJournalColumns = (onPostClick?: (journalId: string) => voi
     title: "Status",
     className: "text-xs",
     render: (value) => {
-      if (value === "Posted") {
+      if (value === "Active" || value === "Posted") {
         return (
           <Badge className="bg-green-100 text-green-700 px-3 py-1 rounded-full font-medium">
             Posted
+          </Badge>
+        );
+      }
+      if (value === "Reversed") {
+        return (
+          <Badge className="bg-orange-100 text-orange-700 px-3 py-1 rounded-full font-medium">
+            Reversed
           </Badge>
         );
       }
@@ -62,9 +72,17 @@ export const getManualJournalColumns = (onPostClick?: (journalId: string) => voi
   {
     key: "actions",
     title: "Actions",
-    className: "w-20 text-xs",
+    className: "w-24 text-xs",
     render: (_, row) => (
       <div className="flex gap-2 items-center">
+        <Button
+          variant="ghost"
+          size="icon"
+          onClick={() => onViewClick?.(row.id)}
+          title="View legs"
+        >
+          <Eye className="w-4 h-4" />
+        </Button>
         {row.status === "Draft" ? (
           <Button
             variant="ghost"
@@ -75,9 +93,7 @@ export const getManualJournalColumns = (onPostClick?: (journalId: string) => voi
           >
             <Check className="w-4 h-4" />
           </Button>
-        ):(
-          <span>--</span>
-        )}
+        ):null}
       </div>
     ),
     searchable: false,

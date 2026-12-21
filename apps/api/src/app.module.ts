@@ -39,6 +39,7 @@ import { PaymentReceivedModule } from './sales/payment-received/payment-received
 import { LeaveModule } from './hr-payroll/leave/leave.module';
 import { OrganizationModule } from './settings/organization/organization.module';
 import { DepartmentModule } from './settings/department/department.module';
+import { AiModule } from './ai/ai.module';
 import { PaymentMadeModule } from './purchases/payment-made/payment-made.module';
 import { AccountTransactionModule } from './accounts/account-transaction/account-transaction.module';
 import { AnalyticsModule } from './analytics/analytics.module';
@@ -118,6 +119,7 @@ import { OrdersModule } from './product/orders/orders.module';
     LeaveModule,
     OrganizationModule,
     DepartmentModule,
+    AiModule,
     PaymentMadeModule,
     BankingModule,
     AccountTransactionModule,

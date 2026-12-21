@@ -12,13 +12,21 @@
  *   STANDALONE_GROUP_EMAIL  — email for the initial admin user
  *
  * Optional env vars:
- *   STANDALONE_SKIP_EMAIL=true — suppress the welcome-email note in output
+ *   STANDALONE_ADMIN_PASSWORD — initial admin password (a random one is
+ *                               generated and printed once when not set)
+ *
+ * Flags:
+ *   --if-empty — exit 0 without doing anything when a group already exists
+ *                (used by the container's start-up, so every restart is safe)
+ *
+ * The app finds the group by itself - there is no group id to copy anywhere.
  */
 import 'dotenv/config';
 import { PrismaPg } from '@prisma/adapter-pg';
 import { PrismaClient } from '../prisma/generated/client';
 import { RoleScope, systemRole } from '../prisma/generated/enums';
 import * as bcrypt from 'bcrypt';
+import { randomBytes } from 'crypto';
 import { seedDefaultChartOfAccounts } from '../seeders/seed-account-chart';
 
 // ─── Config ───────────────────────────────────────────────────────────────────
@@ -38,9 +46,10 @@ function requireEnv(key: string): string {
   return val;
 }
 
-const groupName = requireEnv('STANDALONE_GROUP_NAME');
-const groupEmail = requireEnv('STANDALONE_GROUP_EMAIL');
-const skipEmail = process.env.STANDALONE_SKIP_EMAIL === 'true';
+const ifEmpty = process.argv.includes('--if-empty');
+// Only needed when a group is actually created (an already-set-up server needs neither)
+const groupName = process.env.STANDALONE_GROUP_NAME?.trim() ?? '';
+const groupEmail = process.env.STANDALONE_GROUP_EMAIL?.trim() ?? '';
 
 // ─── Prisma ───────────────────────────────────────────────────────────────────
 
@@ -73,6 +82,12 @@ async function main(): Promise<void> {
 
   // ── Guard: abort if any group already exists ───────────────────────────────
   const existingCount = await prisma.group.count();
+  if (existingCount > 0 && ifEmpty) {
+    console.log('✓ A group already exists - nothing to set up.');
+    return;
+  }
+  requireEnv('STANDALONE_GROUP_NAME');
+  requireEnv('STANDALONE_GROUP_EMAIL');
   if (existingCount > 0) {
     console.error(
       `\n✗ ${existingCount} group(s) already exist in this database.`,
@@ -162,7 +177,8 @@ async function main(): Promise<void> {
 
   // ── 4. Create admin user ───────────────────────────────────────────────────
   console.log(`\n[4/4] Creating admin user (${groupEmail})...`);
-  const password = 'Password123';
+  const password =
+    process.env.STANDALONE_ADMIN_PASSWORD?.trim() || randomBytes(12).toString('base64url');
   const hashed = await bcrypt.hash(password, 10);
 
   await prisma.user.create({
@@ -187,15 +203,12 @@ async function main(): Promise<void> {
   // ── Done ──────────────────────────────────────────────────────────────────
   console.log('\n' + '─'.repeat(44));
   console.log('✓ Standalone setup complete\n');
-  console.log(`  Group ID:   ${group.id}`);
-  console.log(
-    '  Set this as DEFAULT_GROUP_ID in your .env and restart the app.',
-  );
-  console.log(`\n  Admin login: ${groupEmail} / ${password}`);
-  if (!skipEmail) {
-    console.log(
-      '\n  Note: set STANDALONE_SKIP_EMAIL=true to suppress this block.',
-    );
+  console.log(`  Group:      ${group.name} (${group.id})`);
+  console.log(`\n  Admin login: ${groupEmail}`);
+  if (process.env.STANDALONE_ADMIN_PASSWORD?.trim()) {
+    console.log('  Password:    the STANDALONE_ADMIN_PASSWORD you set');
+  } else {
+    console.log(`  Password:    ${password}   (shown once - change it after logging in)`);
   }
   console.log('─'.repeat(44) + '\n');
 }

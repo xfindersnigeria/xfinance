@@ -212,6 +212,22 @@ export const setOpeningBalances = async (data: {
   });
 };
 
+export const correctOpeningBalance = async (
+  id: string,
+  data: {
+    date: string;
+    fiscalYear: string;
+    note?: string;
+    reason: string;
+    items: Array<{ accountId: string; debit?: number; credit?: number }>;
+  },
+) => {
+  return apiClient(`account/opening-balances/${id}/correct`, {
+    method: "POST",
+    body: JSON.stringify(data),
+  });
+};
+
 export const reverseOpeningBalance = async (id: string, reason: string) => {
   return apiClient(`account/opening-balances/${id}/reverse`, {
     method: "POST",
@@ -521,6 +537,13 @@ export const deleteJournal = async (id: string) => {
 
 export const postJournal = async (id: string) => {
   return apiClient(`journal/${id}/activate`, { method: "POST" });
+};
+
+export const reverseJournal = async (id: string, reason?: string) => {
+  return apiClient(`journal/${id}/reverse`, {
+    method: "POST",
+    body: JSON.stringify({ reason }),
+  });
 };
 
 export const getJournalByReference = async (reference: string) => {

@@ -26,7 +26,7 @@ import {
 } from '@nestjs/swagger';
 import { Request } from 'express';
 import { JournalService } from './journal.service';
-import { CreateJournalDto, UpdateJournalDto } from './dto/journal.dto';
+import { CreateJournalDto, ReverseJournalDto, UpdateJournalDto } from './dto/journal.dto';
 import { Journal } from 'prisma/generated/client';
 import { getEffectiveEntityId, getEffectiveGroupId } from '@/auth/utils/context.util';
 
@@ -65,10 +65,27 @@ export class JournalController {
   async findOne(
     @Req() req: Request,
     @Param('id') id: string,
-  ): Promise<Journal> {
+  ) {
     const entityId = getEffectiveEntityId(req);
     if (!entityId) throw new BadRequestException('Entity ID is required');
-    return this.journalsService.findOne(id, entityId);
+    // Same fields as before, plus each leg's account name/code and the totals
+    return this.journalsService.findOneDetailed(id, entityId);
+  }
+
+  @Post(':id/reverse')
+  @ApiOperation({ summary: 'Reverse a posted journal (posts an equal and opposite entry)' })
+  @ApiParam({ name: 'id', type: String })
+  @ApiBody({ type: ReverseJournalDto })
+  @ApiResponse({ status: 201, description: 'Reversal journal created and posting queued' })
+  async reverse(
+    @Req() req: Request,
+    @Param('id') id: string,
+    @Body() dto: ReverseJournalDto,
+  ): Promise<Journal> {
+    const groupId = getEffectiveGroupId(req) as string;
+    const entityId = getEffectiveEntityId(req);
+    if (!entityId) throw new BadRequestException('Access denied!');
+    return this.journalsService.reverse(id, entityId, groupId, dto);
   }
 
   @Patch(':id')

@@ -52,7 +52,7 @@ export default function UsersForm({
   // Fetch roles filtered by scope
   const { data: roles = [] } = useRoles({ search: roleSearch });
   // Fetch entities for entity select
-  const { data: entities = [] } = useEntities();
+  const { data: entities = [] } = useEntities({ limit: 500 });
 
   console.log(roles, entities, "data");
 

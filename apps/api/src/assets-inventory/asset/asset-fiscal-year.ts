@@ -3,6 +3,8 @@ import { FiscalYear, YearEnd, fiscalYearFor, parseYearEnd } from './depreciation
 
 export interface EntityFiscalYear extends FiscalYear {
   yearEnd: YearEnd;
+  /** Valuation date: depreciation is shown year-to-date up to this day's month */
+  asOf: Date;
 }
 
 /** Current fiscal year for an entity, from its configured `yearEnd` setting. */
@@ -16,5 +18,5 @@ export async function getEntityFiscalYear(
     select: { yearEnd: true },
   });
   const yearEnd = parseYearEnd(entity?.yearEnd);
-  return { ...fiscalYearFor(today, yearEnd), yearEnd };
+  return { ...fiscalYearFor(today, yearEnd), yearEnd, asOf: today };
 }

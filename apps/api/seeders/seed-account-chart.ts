@@ -39,6 +39,7 @@ const defaultChartOfAccounts = {
           { code: '1230', name: 'Vehicles', description: 'Company vehicles' },
           { code: '1240', name: 'Furniture & Fixtures', description: 'Office furniture and fixtures' },
           { code: '1250', name: 'Accumulated Depreciation', description: 'Depreciation on fixed assets' },
+          { code: '1260', name: 'Office Equipment & Computers', description: 'Office equipment, computers and IT hardware' },
         ],
       },
       {

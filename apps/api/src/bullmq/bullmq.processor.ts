@@ -1,4 +1,5 @@
 import { Processor, WorkerHost } from '@nestjs/bullmq';
+import { postJournalToLedger } from '@/accounts/ledger/ledger-post.util';
 import { Job } from 'bullmq';
 import { PrismaService } from '@/prisma/prisma.service';
 import { Injectable, Logger, NotFoundException } from '@nestjs/common';
@@ -2574,125 +2575,47 @@ export class BullmqProcessor extends WorkerHost {
    * Applies posting rules: Assets/Expenses increase with debit, Liabilities/Equity/Revenue increase with credit
    */
   async handleManualJournalPosting(job: Job): Promise<any> {
-    const { journalId, entityId, groupId, lines, accountMap } = job.data as {
-      journalId: string;
-      entityId: string;
-      groupId:string;
-      lines: Array<{
-        accountId: string;
-        description: string;
-        debit: number;
-        credit: number;
-      }>;
-      accountMap: Array<{
-        id: string;
-        account: any;
-      }>;
-    };
+    const { journalId } = job.data as { journalId: string };
 
     try {
       this.logger.debug(
         `[Job ${job.id}] Processing manual journal posting for journal: ${journalId}`,
       );
 
-      // Get journal reference from existing journal
+      // The journal row is the source of truth (not the job payload, which may be
+      // stale by the time the job runs)
       const journal = await this.prisma.journal.findUnique({
         where: { id: journalId },
       });
-
       if (!journal) {
         throw new NotFoundException(`Journal ${journalId} not found`);
       }
 
-      // Reconstruct account map
-      const reconstructedAccountMap = new Map(
-        accountMap.map((item) => [item.id, item.account]),
-      );
-
-      // const manualJournalEntity = await this.prisma.entity.findUnique({
-      //   where: { id: entityId },
-      //   select: { groupId: true },
-      // });
-
-      // Update account balances for each line following posting rules
-      await this.prisma.$transaction(
-        async (tx) => {
-          for (const line of lines) {
-            const account = reconstructedAccountMap.get(line.accountId);
-            if (!account) {
-              this.logger.warn(
-                `[Job ${job.id}] Account ${line.accountId} not found in account map`,
-              );
-              continue;
-            }
-
-            // Determine account type (Asset, Liability, Equity, Revenue, Expense)
-            const accountType = account.subCategory.category.type.name;
-            const isDebitNormal =
-              accountType === 'Assets' || accountType === 'Expenses';
-
-            // Calculate balance change based on posting rules
-            let balanceChange = 0;
-
-            if (isDebitNormal) {
-              // Assets and Expenses: Debit increases, Credit decreases
-              balanceChange = (line.debit || 0) - (line.credit || 0);
-            } else {
-              // Liabilities, Equity, Revenue: Credit increases, Debit decreases
-              balanceChange = (line.credit || 0) - (line.debit || 0);
-            }
-
-            const newBalance = account.balance + balanceChange;
-
-            // Update account balance
-            await tx.account.update({
-              where: { id: line.accountId },
-              data: { balance: newBalance },
-            });
-
-            // Create account transaction record for audit trail
-            await tx.accountTransaction.create({
-              data: {
-                date: new Date(),
-                description: `Journal entry posted - ${line.description || 'Manual journal'}`,
-                reference: journal.reference,
-                type: 'JOURNAL_ENTRY',
-                status: 'Success',
-                accountId: line.accountId,
-                debitAmount: line.debit || 0,
-                creditAmount: line.credit || 0,
-                runningBalance: newBalance,
-                entityId,
-                groupId,
-                relatedEntityId: journalId,
-                relatedEntityType: 'Journal',
-                metadata: {
-                  journalReference: journal.reference,
-                  accountCode: account.code,
-                  accountName: account.name,
-                },
-              },
-            });
-
-            this.logger.debug(
-              `[Job ${job.id}] Updated account ${account.code} (${account.name}): ${account.balance} → ${newBalance} (${accountType}, change: ${balanceChange})`,
-            );
-          }
-        },
+      const posted = await this.prisma.$transaction(
+        (tx) =>
+          postJournalToLedger(tx, {
+            id: journal.id,
+            reference: journal.reference,
+            date: journal.date,
+            entityId: journal.entityId,
+            groupId: journal.groupId,
+            lines: journal.lines as any,
+          }),
         { timeout: 15000 },
       );
 
-      this.logger.log(
-        `[Job ${job.id}] Successfully posted manual journal: ${journalId}`,
-      );
+      if (posted) {
+        this.logger.log(`[Job ${job.id}] Successfully posted manual journal: ${journalId}`);
+      } else {
+        this.logger.warn(`[Job ${job.id}] Journal ${journalId} was already posted - skipped`);
+      }
     } catch (error) {
       this.logger.error(
         `[Job ${job.id}] Failed to post manual journal: ${error instanceof Error ? error.message : String(error)}`,
       );
 
-      // Log the error but don't fail - journal still exists, just balances not updated
-      // User can retry posting manually later
-      throw error; // Rethrow to trigger retry
+      // The journal still exists, only the balances were not updated
+      throw error;
     }
   }
 

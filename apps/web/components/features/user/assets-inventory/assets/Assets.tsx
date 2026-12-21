@@ -1,20 +1,24 @@
 "use client";
 import React from "react";
 import { useDebounce } from "use-debounce";
-import { Download, Plus, X } from "lucide-react";
+import { Plus, Upload, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { CustomTable } from "@/components/local/custom/custom-table";
 import { CustomModal } from "@/components/local/custom/modal";
 import { MODULES } from "@/lib/types/enums";
 import { useModal } from "@/components/providers/ModalProvider";
 import { MODAL } from "@/lib/data/modal-data";
-import { useEntityCurrencySymbol } from "@/lib/api/hooks/useCurrencyFormat";
+import { useEntityBaseCurrency, useEntityCurrencySymbol } from "@/lib/api/hooks/useCurrencyFormat";
+import { ReportExportButtons } from "@/components/features/user/reports/ReportExportButtons";
+import type { ReportExportPayload } from "@/lib/reports/export-types";
 import { useAssets } from "@/lib/api/hooks/useAssets";
 import AssetsHeader, { AssetSummary, AssetView } from "./AssetsHeader";
 import AssetCategoriesTable from "./AssetCategoriesTable";
+import DepreciationPanel from "./DepreciationPanel";
+import AssetBulkImportModal from "./AssetBulkImportModal";
 import AssetsForm from "./AssetsForm";
 import { createAssetsColumns } from "./AssetsColumn";
-import { downloadCsv, toDateInput } from "./utils/format";
+import { toDateInput } from "./utils/format";
 
 const EMPTY_SUMMARY: AssetSummary = {
   total: 0,
@@ -28,8 +32,10 @@ const EMPTY_SUMMARY: AssetSummary = {
 
 export default function Assets() {
   const sym = useEntityCurrencySymbol();
+  const currency = useEntityBaseCurrency();
   const { openModal, isOpen, closeModal } = useModal();
   const [view, setView] = React.useState<AssetView>("categories");
+  const [importOpen, setImportOpen] = React.useState(false);
   const [categoryFilter, setCategoryFilter] = React.useState<{ id: string; name: string } | null>(null);
   const [searchTerm, setSearchTerm] = React.useState("");
   const [debouncedSearchTerm] = useDebounce(searchTerm, 300);
@@ -47,22 +53,63 @@ export default function Assets() {
     setView("register");
   };
 
-  const exportRegister = () => {
-    downloadCsv(
-      `asset-register-${toDateInput(new Date().toISOString())}.csv`,
-      ["Asset", "Code", "Category", "Depr. %", "Purchase Date", "Purchase Cost", "Accumulated Depreciation", "Current Value", "Status"],
-      assetsData.map((a: any) => [
-        a.name,
-        a.serialNumber,
-        a.category?.name ?? "Uncategorised",
-        a.category?.depreciationRate ?? "",
-        toDateInput(a.purchaseDate),
-        a.purchaseCost,
-        a.accumulatedDepreciation,
-        a.currentValue,
-        a.status === "in_storage" ? "In Storage" : "In Use",
-      ]),
-    );
+  // PDF / Excel export goes through the shared report exporter (same branding
+  // and layout as every other report). Book value = cost - accumulated depreciation.
+  const buildExport = (): ReportExportPayload | null => {
+    if (!assetsData.length) return null;
+    const sum = (key: string) =>
+      assetsData.reduce((s: number, a: any) => s + (Number(a[key]) || 0), 0);
+    return {
+      title: categoryFilter ? `Fixed Asset Register - ${categoryFilter.name}` : "Fixed Asset Register",
+      scope: "entity",
+      period: `As at ${toDateInput(new Date().toISOString())}`,
+      currency,
+      landscape: true,
+      summary: [
+        { label: "Assets", value: assetsData.length, format: "number" },
+        { label: "Total Cost", value: sum("purchaseCost"), format: "amount" },
+        { label: "Total Book Value", value: sum("currentValue"), format: "amount" },
+      ],
+      columns: [
+        { key: "name", label: "Asset" },
+        { key: "code", label: "Code" },
+        { key: "category", label: "Category" },
+        { key: "rate", label: "Depr. %", format: "percent" },
+        { key: "date", label: "Purchase Date" },
+        { key: "cost", label: "Purchase Cost", format: "amount" },
+        { key: "accum", label: "Accum. Depreciation", format: "amount" },
+        { key: "book", label: "Book Value", format: "amount" },
+        { key: "status", label: "Status" },
+      ],
+      sections: [
+        {
+          rows: [
+            ...assetsData.map((a: any) => ({
+              cells: {
+                name: a.name,
+                code: a.serialNumber,
+                category: a.category?.name ?? "Uncategorised",
+                rate: a.category?.depreciationRate ?? null,
+                date: toDateInput(a.purchaseDate),
+                cost: a.purchaseCost ?? 0,
+                accum: a.accumulatedDepreciation ?? 0,
+                book: a.currentValue ?? 0,
+                status: a.status === "in_storage" ? "In Storage" : "In Use",
+              },
+            })),
+            {
+              kind: "total" as const,
+              cells: {
+                name: "Total",
+                cost: sum("purchaseCost"),
+                accum: sum("accumulatedDepreciation"),
+                book: sum("currentValue"),
+              },
+            },
+          ],
+        },
+      ],
+    };
   };
 
   return (
@@ -74,6 +121,8 @@ export default function Assets() {
         onViewChange={setView}
         onReviewUncategorised={() => showRegister({ id: "uncategorised", name: "Uncategorised" })}
       />
+
+      <DepreciationPanel />
 
       {view === "categories" ? (
         <AssetCategoriesTable onSelectCategory={showRegister} />
@@ -99,13 +148,9 @@ export default function Assets() {
                   Clear filter ({categoryFilter.name}) <X className="h-3.5 w-3.5" />
                 </Button>
               )}
-              <Button
-                variant="outline"
-                className="rounded-2xl"
-                onClick={exportRegister}
-                disabled={!assetsData.length}
-              >
-                <Download /> Export
+              <ReportExportButtons getPayload={buildExport} disabled={!assetsData.length} />
+              <Button variant="outline" className="rounded-2xl" onClick={() => setImportOpen(true)}>
+                <Upload /> Import
               </Button>
               <Button className="rounded-2xl" onClick={() => openModal(MODAL.ASSET_CREATE)}>
                 <Plus /> New Asset
@@ -114,6 +159,8 @@ export default function Assets() {
           }
         />
       )}
+
+      <AssetBulkImportModal open={importOpen} onOpenChange={setImportOpen} />
 
       <CustomModal
         title="Register New Fixed Asset"

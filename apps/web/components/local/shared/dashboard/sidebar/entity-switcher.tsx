@@ -4,13 +4,20 @@ import * as React from "react";
 import { startTransition } from "react";
 import { useRouter } from "next/navigation";
 import { useQueryClient } from "@tanstack/react-query";
+import { Button } from "@/components/ui/button";
 import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
+  Command,
+  CommandEmpty,
+  CommandGroup,
+  CommandInput,
+  CommandItem,
+  CommandList,
+} from "@/components/ui/command";
+import {
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+} from "@/components/ui/popover";
 import { Entity } from "@/lib/types";
 import { useSessionStore } from "@/lib/store/session";
 import {
@@ -23,7 +30,7 @@ import {
   useRefreshWhoami,
 } from "@/lib/api/hooks/useAuth";
 import { toast } from "sonner";
-import { Loader2 } from "lucide-react";
+import { Check, ChevronsUpDown, Loader2 } from "lucide-react";
 
 interface EntitySwitcherProps {
   entities: Array<Pick<Entity, "id" | "name">>;
@@ -47,6 +54,8 @@ export function EntitySwitcher({ entities, isLoading }: EntitySwitcherProps) {
 
   // isSwitching covers the full async window: API call + refreshWhoami + cache bust
   const [isSwitching, setIsSwitching] = React.useState(false);
+  const [open, setOpen] = React.useState(false);
+  const currentEntity = entities.find((e) => e.id === currentEntityId);
 
   const { mutate: impersonateEntity } = useImpersonateEntity({
     onSuccess: async (data, variables) => {
@@ -94,22 +103,51 @@ export function EntitySwitcher({ entities, isLoading }: EntitySwitcherProps) {
       <SidebarMenuItem>
         <SidebarMenuButton size="lg" className="w-full">
           <div className="w-full px-0 relative">
-            <Select
-              value={currentEntityId ?? undefined}
-              onValueChange={handleValueChange}
-              disabled={isSwitching || entities.length === 0}
-            >
-              <SelectTrigger className="w-full">
-                <SelectValue placeholder="Select an entity..." />
-              </SelectTrigger>
-              <SelectContent className="w-full">
-                {entities.map((entity) => (
-                  <SelectItem key={entity.id} value={entity.id}>
-                    {entity.name}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
+            <Popover open={open} onOpenChange={setOpen}>
+              <PopoverTrigger asChild>
+                <Button
+                  variant="outline"
+                  role="combobox"
+                  aria-expanded={open}
+                  disabled={isSwitching || entities.length === 0}
+                  className="w-full justify-between font-normal"
+                >
+                  <span className="truncate">
+                    {currentEntity?.name ?? "Select an entity..."}
+                  </span>
+                  <ChevronsUpDown className="ml-2 h-4 w-4 shrink-0 opacity-50" />
+                </Button>
+              </PopoverTrigger>
+              <PopoverContent
+                align="start"
+                className="w-[--radix-popover-trigger-width] min-w-64 p-0"
+              >
+                <Command>
+                  <CommandInput placeholder="Search entities..." />
+                  <CommandList className="max-h-72 overflow-y-auto">
+                    <CommandEmpty>No entity found.</CommandEmpty>
+                    <CommandGroup>
+                      {entities.map((entity) => (
+                        <CommandItem
+                          key={entity.id}
+                          // id keeps the cmdk value unique when two entities share a name
+                          value={`${entity.name} ${entity.id}`}
+                          onSelect={() => {
+                            setOpen(false);
+                            handleValueChange(entity.id);
+                          }}
+                        >
+                          <span className="truncate">{entity.name}</span>
+                          {entity.id === currentEntityId && (
+                            <Check className="ml-auto h-4 w-4 shrink-0" />
+                          )}
+                        </CommandItem>
+                      ))}
+                    </CommandGroup>
+                  </CommandList>
+                </Command>
+              </PopoverContent>
+            </Popover>
 
             {isSwitching && (
               <div className="absolute inset-0 flex items-center justify-center rounded-md bg-background/60 backdrop-blur-[1px]">

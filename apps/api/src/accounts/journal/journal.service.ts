@@ -238,6 +238,29 @@ export class JournalService {
   ): Promise<Journal> {
     const journal = await this.findOne(id, entityId); // check existence
 
+    // A posted journal has already moved account balances. Editing it would leave
+    // the ledger out of step with the journal, so only drafts can be edited.
+    if (journal.status !== 'Draft') {
+      throw new BadRequestException(
+        `Only Draft journals can be edited. This journal is ${journal.status}; reverse it and post a corrected entry instead.`,
+      );
+    }
+
+    if (dto.lines) {
+      const totalDebit = dto.lines.reduce((s, l) => s + (l.debit || 0), 0);
+      const totalCredit = dto.lines.reduce((s, l) => s + (l.credit || 0), 0);
+      if (Math.abs(totalDebit - totalCredit) > 0.001) {
+        throw new BadRequestException('Journal is not balanced: debit ≠ credit');
+      }
+      const accountIds = [...new Set(dto.lines.map((l) => l.accountId))];
+      const found = await this.prisma.account.count({
+        where: { id: { in: accountIds }, entityId },
+      });
+      if (found !== accountIds.length) {
+        throw new BadRequestException('One or more accounts were not found');
+      }
+    }
+
     return this.prisma.journal.update({
       where: { id },
       data: {
@@ -249,8 +272,171 @@ export class JournalService {
   }
 
   async remove(id: string, entityId: string): Promise<void> {
-    await this.findOne(id, entityId);
+    const journal = await this.findOne(id, entityId);
+    if (journal.status !== 'Draft') {
+      throw new BadRequestException(
+        `Only Draft journals can be deleted. This journal is ${journal.status}; reverse it instead.`,
+      );
+    }
     await this.prisma.journal.delete({ where: { id } });
+  }
+
+  /**
+   * One journal with each leg resolved to its account (code, name) and the
+   * debit/credit totals, for the journal detail view.
+   */
+  async findOneDetailed(id: string, entityId: string) {
+    const journal = await this.findOne(id, entityId);
+    const lines = (journal.lines as any[]) || [];
+    const accounts = await this.prisma.account.findMany({
+      where: { id: { in: lines.map((l) => l.accountId) }, entityId },
+      select: { id: true, code: true, name: true },
+    });
+    const byId = new Map(accounts.map((a) => [a.id, a]));
+    const detailed = lines.map((l) => ({
+      ...l,
+      accountCode: byId.get(l.accountId)?.code ?? null,
+      accountName: byId.get(l.accountId)?.name ?? 'Unknown account',
+    }));
+
+    // Link to the other side of a reversal, so the UI can show "Reversed by ..."
+    const reversal = await this.prisma.journal.findUnique({
+      where: { reversalOfId: id },
+      select: { id: true, reference: true },
+    });
+    const original = journal.reversalOfId
+      ? await this.prisma.journal.findUnique({
+          where: { id: journal.reversalOfId },
+          select: { id: true, reference: true },
+        })
+      : null;
+
+    return {
+      ...journal,
+      lines: detailed,
+      totalDebit: detailed.reduce((s, l) => s + (l.debit || 0), 0),
+      totalCredit: detailed.reduce((s, l) => s + (l.credit || 0), 0),
+      reversedBy: reversal,
+      reversalOf: original,
+    };
+  }
+
+  /**
+   * Reverse a posted manual journal. Never edits the original's lines: it marks
+   * the original Reversed and posts a new journal with every debit/credit
+   * swapped, so the ledger keeps a full audit trail and balances net to zero.
+   */
+  async reverse(
+    id: string,
+    entityId: string,
+    groupId: string,
+    opts: { reason?: string; date?: string } = {},
+  ): Promise<Journal> {
+    const original = await this.findOne(id, entityId);
+
+    if (original.status === 'Reversed') {
+      throw new BadRequestException('This journal has already been reversed');
+    }
+    if (original.status !== 'Active') {
+      throw new BadRequestException(
+        'Only posted journals can be reversed. Delete a draft instead.',
+      );
+    }
+    if (original.reversalOfId) {
+      throw new BadRequestException(
+        'A reversal entry cannot itself be reversed. Post a new journal instead.',
+      );
+    }
+
+    // Only manual-journal postings can be reversed here. Entries written by other
+    // modules (opening balances, invoices, payroll...) must be reversed where
+    // they were created, or their source record would be left out of step.
+    const posted = await this.prisma.accountTransaction.count({
+      where: {
+        relatedEntityId: id,
+        relatedEntityType: 'Journal',
+        type: 'JOURNAL_ENTRY',
+      },
+    });
+    if (posted === 0) {
+      throw new BadRequestException(
+        'This journal has not been posted to the ledger yet, or was created by another module (e.g. opening balance). Reverse it from where it was created.',
+      );
+    }
+
+    // A monthly depreciation journal is tied to its depreciation run; reversing it
+    // here would leave the run claiming a month that is no longer posted.
+    const depreciationRun = await this.prisma.assetDepreciationRun.findFirst({
+      where: { journalId: id },
+      select: { id: true },
+    });
+    if (depreciationRun) {
+      throw new BadRequestException(
+        'This journal was created by a depreciation run and cannot be reversed here. Post an adjusting journal instead.',
+      );
+    }
+
+    const lines = (original.lines as any[]) || [];
+    const reversedLines = lines.map((l) => ({
+      ...l,
+      debit: l.credit || 0,
+      credit: l.debit || 0,
+      description: `Reversal: ${l.description || original.description}`,
+    }));
+
+    const accounts = await this.prisma.account.findMany({
+      where: { id: { in: lines.map((l) => l.accountId) }, entityId },
+      include: {
+        subCategory: { include: { category: { include: { type: true } } } },
+      },
+    });
+
+    const reason = opts.reason?.trim() || undefined;
+    const reference = generateJournalReference('REV');
+
+    const reversal = await this.prisma.$transaction(async (tx) => {
+      // Claim the original atomically so two concurrent reversals can't both win
+      const claimed = await tx.journal.updateMany({
+        where: { id, entityId, status: 'Active' },
+        data: {
+          status: 'Reversed',
+          reversedAt: new Date(),
+          reversalReason: reason ?? null,
+        },
+      });
+      if (claimed.count !== 1) {
+        throw new BadRequestException('This journal has already been reversed');
+      }
+      // Reversing an asset's purchase journal un-posts that asset, so it can be
+      // posted again (correctly) or deleted
+      await tx.asset.updateMany({
+        where: { journalId: id, entityId },
+        data: { journalId: null, postedAt: null },
+      });
+      return tx.journal.create({
+        data: {
+          description: `Reversal of ${original.reference}${reason ? ` — ${reason}` : ''}`,
+          date: opts.date ? new Date(opts.date) : new Date(),
+          lines: reversedLines as any,
+          reference,
+          entityId,
+          groupId,
+          status: 'Active',
+          reversalOfId: id,
+        },
+      });
+    });
+
+    await this.bullmqService.addJob('post-manual-journal', {
+      journalId: reversal.id,
+      entityId,
+      groupId,
+      lines: reversedLines,
+      accountMap: accounts.map((acc) => ({ id: acc.id, account: acc })),
+    });
+
+    await this.cacheService.invalidateEntityDashboardCache(entityId);
+    return reversal;
   }
 
   // Optional: get journals by reference

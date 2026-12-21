@@ -50,8 +50,17 @@ export function createAssetsColumns(sym: string): Column<any>[] {
       ),
     },
     {
+      key: "accumulatedDepreciation",
+      title: "Accum. Depreciation",
+      className: "text-xs",
+      render: (value) => (
+        <span className="text-gray-700 whitespace-nowrap">{fmtAmount(value ?? 0, sym)}</span>
+      ),
+    },
+    {
+      // Book value = purchase cost - accumulated depreciation (computed by the API on read)
       key: "currentValue",
-      title: "Current Value",
+      title: "Book Value",
       className: "text-xs",
       render: (value, row) => (
         <div className="whitespace-nowrap">

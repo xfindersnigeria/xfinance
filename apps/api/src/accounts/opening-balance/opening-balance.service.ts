@@ -10,6 +10,7 @@ import {
   CreateOpeningBalanceDto,
   UpdateOpeningBalanceDto,
   ReverseOpeningBalanceDto,
+  CorrectOpeningBalanceDto,
   GetOpeningBalanceResponseDto,
   GetOpeningBalancesQueryDto,
   GetOpeningBalancesResponseDto,
@@ -109,59 +110,8 @@ export class OpeningBalanceService {
         );
       }
 
-      let totalDebit = 0;
-      let totalCredit = 0;
-      for (const item of dto.items) {
-        totalDebit += item.debit;
-        totalCredit += item.credit;
-      }
-      const difference = totalCredit - totalDebit;
-
       const result = await this.prisma.$transaction(
-        async (tx) => {
-          const openingBalance = await tx.openingBalance.create({
-            data: {
-              entityId,
-              groupId,
-              date: dto.date,
-              fiscalYear: dto.fiscalYear || null,
-              totalDebit,
-              totalCredit,
-              difference,
-              status: 'Finalized',
-              note: dto.note || null,
-            },
-          });
-
-          const items = await Promise.all(
-            dto.items.map((item) =>
-              tx.openingBalanceItem.create({
-                data: {
-                  openingBalanceId: openingBalance.id,
-                  accountId: item.accountId,
-                  debit: item.debit,
-                  credit: item.credit,
-                },
-              }),
-            ),
-          );
-
-          for (const item of items) {
-            await this.postOpeningBalanceLineToJournal(
-              tx,
-              openingBalance.id,
-              item.accountId,
-              item.debit,
-              item.credit,
-              accountMap.get(item.accountId)!,
-              entityId,
-              groupId,
-              `Opening Balance - ${accountMap.get(item.accountId)!.name}`,
-            );
-          }
-
-          return { ...openingBalance, items };
-        },
+        (tx) => this.createInTx(tx, entityId, groupId, dto, accountMap),
         { timeout: 15000 },
       );
 
@@ -237,63 +187,8 @@ export class OpeningBalanceService {
       const accountMap = new Map(accounts.map((acc) => [acc.id, acc]));
 
       const result = await this.prisma.$transaction(
-        async (tx) => {
-          const reversal = await tx.openingBalance.create({
-            data: {
-              entityId,
-              groupId,
-              date: new Date(),
-              fiscalYear: existing.fiscalYear,
-              totalDebit: existing.totalCredit,
-              totalCredit: existing.totalDebit,
-              difference: existing.totalDebit - existing.totalCredit,
-              status: 'Finalized',
-              note: `Reversal of Opening Balance ${existing.id}`,
-              reversalReason: dto.reason,
-              reversalOfId: existing.id,
-            },
-          });
-
-          const items = await Promise.all(
-            existing.items.map((item) =>
-              tx.openingBalanceItem.create({
-                data: {
-                  openingBalanceId: reversal.id,
-                  accountId: item.accountId,
-                  debit: item.credit,
-                  credit: item.debit,
-                },
-              }),
-            ),
-          );
-
-          for (const item of items) {
-            const account = accountMap.get(item.accountId);
-            if (!account) {
-              throw new BadRequestException(
-                `Account ${item.accountId} not found or access denied`,
-              );
-            }
-            await this.postOpeningBalanceLineToJournal(
-              tx,
-              reversal.id,
-              item.accountId,
-              item.debit,
-              item.credit,
-              account,
-              entityId,
-              groupId,
-              `Reversal of Opening Balance - ${account.name}`,
-            );
-          }
-
-          await tx.openingBalance.update({
-            where: { id: existing.id },
-            data: { status: 'Reversed' },
-          });
-
-          return reversal;
-        },
+        (tx) =>
+          this.reverseInTx(tx, existing, accountMap, entityId, groupId, dto.reason),
         { timeout: 15000 },
       );
 
@@ -309,6 +204,235 @@ export class OpeningBalanceService {
       }
       throw new HttpException(
         `Failed to reverse opening balance: ${error instanceof Error ? error.message : String(error)}`,
+        HttpStatus.INTERNAL_SERVER_ERROR,
+      );
+    }
+  }
+
+  /**
+   * Create + post an opening balance inside an open transaction. Postings are
+   * dated on the opening balance's own date, so period reports see them.
+   */
+  private async createInTx(
+    tx: any,
+    entityId: string,
+    groupId: string,
+    dto: CreateOpeningBalanceDto,
+    accountMap: Map<string, any>,
+  ) {
+    let totalDebit = 0;
+    let totalCredit = 0;
+    for (const item of dto.items) {
+      totalDebit += item.debit;
+      totalCredit += item.credit;
+    }
+    const difference = totalCredit - totalDebit;
+
+    const openingBalance = await tx.openingBalance.create({
+      data: {
+        entityId,
+        groupId,
+        date: dto.date,
+        fiscalYear: dto.fiscalYear || null,
+        totalDebit,
+        totalCredit,
+        difference,
+        status: 'Finalized',
+        note: dto.note || null,
+      },
+    });
+
+    const items = await Promise.all(
+      dto.items.map((item) =>
+        tx.openingBalanceItem.create({
+          data: {
+            openingBalanceId: openingBalance.id,
+            accountId: item.accountId,
+            debit: item.debit,
+            credit: item.credit,
+          },
+        }),
+      ),
+    );
+
+    for (const item of items) {
+      await this.postOpeningBalanceLineToJournal(
+        tx,
+        openingBalance.id,
+        item.accountId,
+        item.debit,
+        item.credit,
+        accountMap.get(item.accountId)!,
+        entityId,
+        groupId,
+        `Opening Balance - ${accountMap.get(item.accountId)!.name}`,
+        new Date(dto.date),
+      );
+    }
+
+    return { ...openingBalance, items };
+  }
+
+  /**
+   * Post the equal-and-opposite of a Finalized opening balance inside an open
+   * transaction and mark the original Reversed. The original is claimed with a
+   * guarded update first, so two concurrent reversals can never both post.
+   */
+  private async reverseInTx(
+    tx: any,
+    existing: any,
+    accountMap: Map<string, any>,
+    entityId: string,
+    groupId: string,
+    reason: string,
+  ) {
+    const claimed = await tx.openingBalance.updateMany({
+      where: { id: existing.id, status: 'Finalized' },
+      data: { status: 'Reversed' },
+    });
+    if (claimed.count !== 1) {
+      throw new BadRequestException(
+        'This opening balance has already been reversed.',
+      );
+    }
+
+    const reversal = await tx.openingBalance.create({
+      data: {
+        entityId,
+        groupId,
+        date: new Date(),
+        fiscalYear: existing.fiscalYear,
+        totalDebit: existing.totalCredit,
+        totalCredit: existing.totalDebit,
+        difference: existing.totalDebit - existing.totalCredit,
+        status: 'Finalized',
+        note: `Reversal of Opening Balance ${existing.id}`,
+        reversalReason: reason,
+        reversalOfId: existing.id,
+      },
+    });
+
+    const items = await Promise.all(
+      existing.items.map((item: any) =>
+        tx.openingBalanceItem.create({
+          data: {
+            openingBalanceId: reversal.id,
+            accountId: item.accountId,
+            debit: item.credit,
+            credit: item.debit,
+          },
+        }),
+      ),
+    );
+
+    for (const item of items as any[]) {
+      const account = accountMap.get(item.accountId);
+      if (!account) {
+        throw new BadRequestException(
+          `Account ${item.accountId} not found or access denied`,
+        );
+      }
+      await this.postOpeningBalanceLineToJournal(
+        tx,
+        reversal.id,
+        item.accountId,
+        item.debit,
+        item.credit,
+        account,
+        entityId,
+        groupId,
+        `Reversal of Opening Balance - ${account.name}`,
+      );
+    }
+
+    return reversal;
+  }
+
+  /**
+   * Correct a Finalized opening balance: reverse it and post the corrected
+   * figures in ONE transaction, so there is never a moment where the books hold
+   * neither. If any account has had activity since the opening balance was
+   * entered, its balance will not return to 0 after the reversal and the whole
+   * correction is rolled back - those accounts need an adjusting journal instead.
+   */
+  async correctOpeningBalance(
+    id: string,
+    entityId: string,
+    groupId: string,
+    dto: CorrectOpeningBalanceDto,
+  ): Promise<GetOpeningBalanceResponseDto> {
+    try {
+      const existing = await this.prisma.openingBalance.findFirst({
+        where: { id, entityId },
+        include: { items: true, reversedBy: { select: { id: true } } },
+      });
+      if (!existing) {
+        throw new HttpException('Opening balance not found', HttpStatus.NOT_FOUND);
+      }
+      if (existing.status !== 'Finalized' || existing.reversedBy) {
+        throw new BadRequestException(
+          'Only a Finalized opening balance that has not been reversed can be corrected.',
+        );
+      }
+      if (existing.items.length === 0) {
+        throw new BadRequestException('Opening balance has no items to reverse.');
+      }
+      if (!dto.items?.length) {
+        throw new BadRequestException('At least one opening balance line is required.');
+      }
+
+      const accountIds = [
+        ...new Set([
+          ...existing.items.map((i) => i.accountId),
+          ...dto.items.map((i) => i.accountId),
+        ]),
+      ];
+      const accounts = await this.prisma.account.findMany({
+        where: { id: { in: accountIds }, entityId },
+        include: {
+          subCategory: { include: { category: { include: { type: true } } } },
+        },
+      });
+      const accountMap = new Map(accounts.map((acc) => [acc.id, acc]));
+      const missing = dto.items.filter((i) => !accountMap.has(i.accountId));
+      if (missing.length) {
+        throw new BadRequestException(
+          `Account ${missing[0].accountId} not found or access denied`,
+        );
+      }
+
+      const result = await this.prisma.$transaction(
+        async (tx) => {
+          await this.reverseInTx(tx, existing, accountMap, entityId, groupId, dto.reason);
+
+          // After the reversal an untouched account is back at 0. Anything else
+          // means later transactions hit it - roll everything back.
+          const fresh = await tx.account.findMany({
+            where: { id: { in: dto.items.map((i) => i.accountId) } },
+            select: { id: true, name: true, balance: true },
+          });
+          const active = fresh.filter((a) => a.balance !== 0);
+          if (active.length) {
+            throw new BadRequestException(
+              `Cannot correct this opening balance: ${active
+                .map((a) => `${a.name} has had transactions since it was entered (balance after reversal: ${a.balance})`)
+                .join('; ')}. Post an adjusting journal for ${active.length > 1 ? 'these accounts' : 'this account'} instead.`,
+            );
+          }
+
+          return this.createInTx(tx, entityId, groupId, dto, accountMap);
+        },
+        { timeout: 20000 },
+      );
+
+      await this.cacheService.invalidateEntityDashboardCache(entityId);
+      return this.getOpeningBalance(result.id, entityId);
+    } catch (error) {
+      if (error instanceof HttpException || error instanceof BadRequestException) {
+        throw error;
+      }
+      throw new HttpException(
+        `Failed to correct opening balance: ${error instanceof Error ? error.message : String(error)}`,
         HttpStatus.INTERNAL_SERVER_ERROR,
       );
     }
@@ -337,6 +461,7 @@ export class OpeningBalanceService {
     entityId: string,
     groupId: string,
     lineDescription: string,
+    postingDate: Date = new Date(),
   ): Promise<void> {
     const openingBalanceEquityAccount =
       await this.getOpeningBalanceEquityAccount(tx, entityId);
@@ -368,7 +493,7 @@ export class OpeningBalanceService {
     const journal = await tx.journal.create({
       data: {
         description: `Opening Balance - ${openingBalanceId} posted`,
-        date: new Date(),
+        date: postingDate,
         reference: generateJournalReference('OB'),
         entityId,
         groupId,
@@ -392,15 +517,15 @@ export class OpeningBalanceService {
           ? line.debit - line.credit
           : line.credit - line.debit;
 
-      const newBalance = accountDetail.balance + balanceChange;
-      await tx.account.update({
+      const { balance: newBalance } = await tx.account.update({
         where: { id: line.accountId },
-        data: { balance: newBalance },
+        data: { balance: { increment: balanceChange } },
+        select: { balance: true },
       });
 
       await tx.accountTransaction.create({
         data: {
-          date: new Date(),
+          date: postingDate,
           description: `Opening Balance posted - ${line.description}`,
           reference: journal.reference,
           type: 'OPENING_BALANCE',

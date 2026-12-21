@@ -26,12 +26,28 @@ export class TenantService implements OnApplicationBootstrap {
   async validateStandaloneConfig(): Promise<void> {
     if (this.getDeploymentMode() !== 'standalone') return;
 
-    const groupId = process.env.DEFAULT_GROUP_ID;
+    let groupId = process.env.DEFAULT_GROUP_ID;
 
     if (!groupId) {
-      throw new Error(
-        '[TenantService] DEPLOYMENT_MODE=standalone requires DEFAULT_GROUP_ID to be set in the environment.',
-      );
+      // A standalone install has exactly one group. When DEFAULT_GROUP_ID is not set,
+      // use that group, so nobody has to copy an id from a setup script into .env.
+      const groups = await this.prisma.group.findMany({
+        select: { id: true },
+        take: 2,
+      });
+      if (groups.length === 0) {
+        throw new Error(
+          '[TenantService] DEPLOYMENT_MODE=standalone but no group exists yet. Set STANDALONE_GROUP_NAME and STANDALONE_GROUP_EMAIL so the first start creates it (or run: npm run setup:standalone).',
+        );
+      }
+      if (groups.length > 1) {
+        throw new Error(
+          '[TenantService] DEPLOYMENT_MODE=standalone found more than one group. Set DEFAULT_GROUP_ID to the one this server should serve.',
+        );
+      }
+      groupId = groups[0].id;
+      // Other code (tenant middleware, public customization) reads it from the environment
+      process.env.DEFAULT_GROUP_ID = groupId;
     }
 
     const group = await this.prisma.group.findUnique({

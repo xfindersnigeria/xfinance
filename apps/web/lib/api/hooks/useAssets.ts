@@ -184,6 +184,86 @@ export const useUpdateAssetCategory = () => {
   });
 };
 
+// ────────────────────────────────────────────────
+// Ledger posting + monthly depreciation
+// ────────────────────────────────────────────────
+
+export const useDepreciationOverview = () => {
+  return useQuery({
+    queryKey: ["asset-depreciation", "overview"],
+    queryFn: assetsService.getDepreciationOverview,
+    refetchOnWindowFocus: true,
+  });
+};
+
+export const useRunDepreciation = () => {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: assetsService.runDepreciation,
+    onSuccess: (res: any) => {
+      queryClient.invalidateQueries({ queryKey: ["asset-depreciation"] });
+      queryClient.invalidateQueries({ queryKey: ["accounts"] });
+      queryClient.invalidateQueries({ queryKey: ["journals"] });
+      toast.success(`Depreciation posted (${res?.journalReference ?? "journal created"})`);
+    },
+    onError: (error: Error) => {
+      toast.error(error.message || "Failed to post depreciation");
+    },
+  });
+};
+
+export const useSetDepreciationAutoPost = () => {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: assetsService.setDepreciationAutoPost,
+    onSuccess: (res: any) => {
+      queryClient.invalidateQueries({ queryKey: ["asset-depreciation"] });
+      toast.success(
+        res?.autoPost
+          ? "Depreciation will be posted automatically each month"
+          : "Automatic depreciation posting turned off",
+      );
+    },
+    onError: (error: Error) => {
+      toast.error(error.message || "Failed to update the setting");
+    },
+  });
+};
+
+export const useBulkImportAssets = () => {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: assetsService.bulkImportAssets,
+    // The import id makes a re-send safe, but never retry silently
+    retry: false,
+    onSuccess: () => {
+      invalidateAssetViews(queryClient);
+      queryClient.invalidateQueries({ queryKey: ["accounts"] });
+      queryClient.invalidateQueries({ queryKey: ["journals"] });
+    },
+    onError: (error: Error) => {
+      toast.error(error.message || "Asset import failed");
+    },
+  });
+};
+
+export const usePostAssetToLedger = () => {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, paymentAccountId }: { id: string; paymentAccountId: string }) =>
+      assetsService.postAssetToLedger(id, paymentAccountId),
+    onSuccess: () => {
+      invalidateAssetViews(queryClient);
+      queryClient.invalidateQueries({ queryKey: ["accounts"] });
+      queryClient.invalidateQueries({ queryKey: ["journals"] });
+      toast.success("Asset posted to the ledger");
+    },
+    onError: (error: Error) => {
+      toast.error(error.message || "Failed to post the asset");
+    },
+  });
+};
+
 export const useDeleteAssetCategory = () => {
   const queryClient = useQueryClient();
   return useMutation({

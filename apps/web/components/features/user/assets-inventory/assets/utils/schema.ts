@@ -10,6 +10,11 @@ export const assetsSchema = z.object({
   purchaseCost: requiredAmount("Purchase cost is required"),
   purchaseDate: z.string().min(1, "Purchase date is required"),
   openingAccumulatedDepreciation: z.number().min(0).optional(),
+  autoPost: z.boolean().optional(),
+  paymentAccountId: z.string().optional(),
+}).refine((v) => !v.autoPost || !!v.paymentAccountId, {
+  message: "Choose the account the asset was paid from",
+  path: ["paymentAccountId"],
 });
 
 export const assetCategorySchema = z.object({
@@ -20,4 +25,5 @@ export const assetCategorySchema = z.object({
       message: "Enter a rate between 0 and 100",
     }),
   description: z.string().optional(),
+  costAccountId: z.string().optional(),
 });

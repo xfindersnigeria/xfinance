@@ -15,7 +15,7 @@ import {
 } from '@nestjs/common';
 import { ApiOperation, ApiOkResponse, ApiBearerAuth, ApiCookieAuth } from '@nestjs/swagger';
 import { OpeningBalanceService } from './opening-balance.service';
-import { CreateOpeningBalanceDto, UpdateOpeningBalanceDto, ReverseOpeningBalanceDto, GetOpeningBalanceResponseDto, GetOpeningBalancesQueryDto, GetOpeningBalancesResponseDto } from './dto/opening-balance.dto';
+import { CreateOpeningBalanceDto, UpdateOpeningBalanceDto, ReverseOpeningBalanceDto, CorrectOpeningBalanceDto, GetOpeningBalanceResponseDto, GetOpeningBalancesQueryDto, GetOpeningBalancesResponseDto } from './dto/opening-balance.dto';
 import { AuthGuard } from '@/auth/guards/auth.guard';
 import { getEffectiveEntityId, getEffectiveGroupId } from '@/auth/utils/context.util';
 
@@ -81,5 +81,19 @@ export class OpeningBalanceController {
     const entityId = getEffectiveEntityId(req);
     if (!entityId) throw new UnauthorizedException('Access denied!');
     return this.openingBalanceService.reverseOpeningBalance(id, entityId, groupId, dto);
+  }
+
+  @Post(':id/correct')
+  @UseGuards(AuthGuard)
+  @ApiOperation({ summary: 'Correct an opening balance: reverses it and posts the corrected figures atomically' })
+  async correct(
+    @Req() req,
+    @Param('id') id: string,
+    @Body() dto: CorrectOpeningBalanceDto,
+  ): Promise<GetOpeningBalanceResponseDto> {
+    const groupId = getEffectiveGroupId(req) as string;
+    const entityId = getEffectiveEntityId(req);
+    if (!entityId) throw new UnauthorizedException('Access denied!');
+    return this.openingBalanceService.correctOpeningBalance(id, entityId, groupId, dto);
   }
 }

@@ -94,6 +94,9 @@ model Entity {
   account              Account[]
   asset                Asset[]
   assetCategories      AssetCategory[]
+  assetDepreciationRuns AssetDepreciationRun[]
+  // When on, a monthly job posts each closed month's depreciation automatically
+  autoPostDepreciation Boolean              @default(false)
   attendance           AttendanceLog[]
   bills                Bills[]
   budget               Budget[]
@@ -692,6 +695,9 @@ model Asset {
   // start of the fiscal year containing openingAccumAsOf (legacy assets only)
   openingAccumulatedDepreciation Int?
   openingAccumAsOf               DateTime?
+  // Set when the purchase has been posted to the ledger (Dr asset / Cr payment account)
+  journalId                      String?
+  postedAt                       DateTime?
   activeAsset                    Boolean        @default(false)
   status                         AssetStatus    @default(in_use)
   entityId                       String
@@ -705,12 +711,35 @@ model Asset {
   @@index([categoryId])
 }
 
+/// One row per entity per month once that month's depreciation has been posted.
+/// The unique key is what makes the monthly job (and manual runs) idempotent.
+model AssetDepreciationRun {
+  id          String   @id @default(cuid())
+  entityId    String
+  groupId     String // denormalized — extraction handle
+  periodYear  Int
+  periodMonth Int // 1-12
+  amount      Int
+  journalId   String?
+  // Per-asset detail of the charge: [{ assetId, name, amount }]
+  breakdown   Json
+  source      String   @default("manual") // manual | scheduled
+  createdAt   DateTime @default(now())
+  entity      Entity   @relation(fields: [entityId], references: [id], onDelete: Cascade)
+
+  @@unique([entityId, periodYear, periodMonth])
+  @@index([groupId])
+}
+
 model AssetCategory {
   id               String   @id @default(cuid())
   name             String
   // Straight-line annual depreciation rate on cost, in percent (e.g. 20 = 20%)
   depreciationRate Float
   description      String?
+  // Default GL account (Fixed Assets) an asset of this class is debited to when
+  // it is posted. Plain id, validated against the entity's accounts on use.
+  costAccountId    String?
   entityId         String
   groupId          String // denormalized — extraction handle
   createdAt        DateTime @default(now())
@@ -896,6 +925,12 @@ model Journal {
   entityId    String
   groupId     String // denormalized — extraction handle
   status      JournalStatus @default(Active)
+  // Reversal: a posted journal is never edited or deleted. It is reversed by a
+  // new journal with debit/credit swapped; `reversalOfId` (unique) links the new
+  // journal to the original so an entry can only ever be reversed once.
+  reversalOfId   String?   @unique
+  reversalReason String?
+  reversedAt     DateTime?
   createdAt   DateTime      @default(now())
   updatedAt   DateTime      @default(now()) @updatedAt
   entity      Entity        @relation(fields: [entityId], references: [id], onDelete: Cascade)
@@ -2039,6 +2074,7 @@ enum OpeningBalanceStatus {
 enum JournalStatus {
   Draft
   Active
+  Reversed
 }
 
 enum PayrollStatus {

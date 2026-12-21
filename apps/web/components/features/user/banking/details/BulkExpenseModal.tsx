@@ -2,6 +2,9 @@
 
 import { useMemo, useRef, useState } from "react";
 import * as XLSX from "xlsx";
+import { loadTable, suggestMapping, mergeMapping, isPdf } from "@/lib/import/aiImport";
+import { useAiEnabled } from "@/lib/api/hooks/useAi";
+import { AiPdfNotice } from "@/components/local/shared/AiPdfNotice";
 import {
   Dialog,
   DialogContent,
@@ -93,27 +96,6 @@ function parseAmt(raw: string | number | undefined): number {
   return Math.abs(parseFloat(String(raw).replace(/[^0-9.\-]/g, "")) || 0);
 }
 
-function fileToSheetRows(file: File): Promise<{ headers: string[]; rows: (string | number)[][] }> {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = (e) => {
-      try {
-        const wb = XLSX.read(e.target?.result, { type: "array", cellDates: false });
-        const ws = wb.Sheets[wb.SheetNames[0]];
-        const raw: any[][] = XLSX.utils.sheet_to_json(ws, { header: 1, defval: "" });
-        if (!raw.length) { resolve({ headers: [], rows: [] }); return; }
-        const headers = (raw[0] as any[]).map((h) => String(h ?? "").trim());
-        const rows = raw.slice(1).map((r) =>
-          headers.map((_, i) => { const v = (r as any[])[i]; return v ?? ""; }),
-        );
-        resolve({ headers, rows });
-      } catch (err) { reject(err); }
-    };
-    reader.onerror = reject;
-    reader.readAsArrayBuffer(file);
-  });
-}
-
 const CSV_TEMPLATE = `date,description,reference,payee,category,amount\n2025-11-24,Office rent payment,RENT-NOV-2025,Property Management LLC,Operating Expense,85000\n2025-11-23,AWS cloud services,AWS-INV-001,Amazon Web Services,IT,2400\n2025-11-22,Office supplies,CHK-2846,Office Depot,Office Supplies,1850`;
 
 function downloadTemplate() {
@@ -173,6 +155,8 @@ export default function BulkExpenseModal({
   accountLabel,
 }: BulkExpenseModalProps) {
   const inputRef = useRef<HTMLInputElement>(null);
+  const aiEnabled = useAiEnabled();
+  const [pdfConsent, setPdfConsent] = useState(false);
   const sym = useEntityCurrencySymbol();
 
   const [step, setStep] = useState<Step>("upload");
@@ -238,21 +222,24 @@ export default function BulkExpenseModal({
   // ── Upload step ──────────────────────────────────────────────────────────
 
   async function handleFile(f: File) {
-    if (!/\.(csv|xlsx|xls)$/i.test(f.name)) {
-      toast.error("Only CSV and Excel (.xlsx, .xls) files are supported");
+    if (isPdf(f) && !(aiEnabled && pdfConsent)) {
+      toast.error("Tick the AI notice below before uploading a PDF");
       return;
     }
     try {
-      const { headers: h, rows: r } = await fileToSheetRows(f);
-      if (!h.length) { toast.error("File appears to be empty"); return; }
-      setHeaders(h);
-      setSheetRows(r);
-      const auto: Record<TargetKey, string> = { date: "", description: "", amount: "", reference: "", payee: "", category: "" };
-      h.forEach((col) => { const match = autoMatch(col); if (match) auto[match] = col; });
-      setMapping(auto);
+      const t = await loadTable(f, "expense", { pdfAllowed: aiEnabled && pdfConsent });
+      if (!t.headers.length) { toast.error("File appears to be empty"); return; }
+      setHeaders(t.headers);
+      setSheetRows(t.rows);
+      // A PDF comes back already in our field order; a spreadsheet gets an AI suggestion
+      // on top of the built-in header matching (which still works if AI is off or fails).
+      const ai = t.fromPdf ? {} : await suggestMapping("expense", t.headers, t.rows);
+      setMapping(mergeMapping(TARGET_FIELDS.map((x) => x.key), t.headers, autoMatch, ai));
+      t.warnings.forEach((w) => toast.warning(w, { duration: 12000 }));
+      if (t.fromPdf) toast.info("Rows were read from the PDF by AI. Check them against the document before importing.", { duration: 8000 });
       setStep("map");
-    } catch {
-      toast.error("Failed to parse file. Check it is a valid CSV or Excel file.");
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "Failed to read the file");
     }
   }
 
@@ -392,9 +379,11 @@ export default function BulkExpenseModal({
             >
               <Upload className="w-10 h-10 text-gray-400 mb-3" />
               <p className="font-medium text-gray-700 mb-1">Drop your file here</p>
-              <p className="text-xs text-gray-400">Supports CSV, Excel (.xlsx, .xls)</p>
-              <input ref={inputRef} type="file" className="hidden" accept=".csv,.xlsx,.xls" onChange={(e) => { const f = e.target.files?.[0]; if (f) handleFile(f); }} />
+              <p className="text-xs text-gray-400">Supports CSV, Excel (.xlsx, .xls){aiEnabled ? " and PDF" : ""}</p>
+              <input ref={inputRef} type="file" className="hidden" accept={aiEnabled ? ".csv,.xlsx,.xls,.pdf" : ".csv,.xlsx,.xls"} onChange={(e) => { const f = e.target.files?.[0]; if (f) handleFile(f); }} />
             </div>
+
+            {aiEnabled && <AiPdfNotice accepted={pdfConsent} onChange={setPdfConsent} />}
 
             <div className="rounded-xl border bg-gray-50 p-4">
               <div className="flex items-center justify-between mb-2">

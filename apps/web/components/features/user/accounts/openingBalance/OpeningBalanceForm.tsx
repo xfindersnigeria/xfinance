@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useCallback } from "react";
+import React, { useCallback, useEffect, useState } from "react";
 import { toast } from "sonner";
 import { useForm, useFieldArray } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
@@ -18,7 +18,7 @@ import {
 import { SearchableCombobox } from "@/components/ui/searchable-combobox";
 import { NumberInput } from "@/components/ui/number-input";
 import { Plus, Trash2, Calendar, Loader2 } from "lucide-react";
-import { useSetOpeningBalances } from "@/lib/api/hooks/useAccounts";
+import { useCorrectOpeningBalance, useSetOpeningBalances } from "@/lib/api/hooks/useAccounts";
 import { useEntityCurrencySymbol } from "@/lib/api/hooks/useCurrencyFormat";
 import { Account } from "@/lib/api/hooks/types/accountsTypes";
 import { useFormDraft } from "@/lib/drafts/useFormDraft";
@@ -48,14 +48,20 @@ type OpeningBalanceFormData = z.infer<typeof openingBalanceSchema>;
 interface OpeningBalanceFormProps {
   accounts?: Account[];
   onSuccess?: () => void;
+  /** An existing Finalized opening balance to correct (reverse + repost) instead of creating a new one */
+  correcting?: any | null;
 }
 
 export default function OpeningBalanceForm({
   accounts = [],
   onSuccess,
+  correcting = null,
 }: OpeningBalanceFormProps) {
   const sym = useEntityCurrencySymbol();
   const setOpeningBalances = useSetOpeningBalances();
+  const correctOpeningBalance = useCorrectOpeningBalance();
+  const [reason, setReason] = useState("");
+  const isSaving = setOpeningBalances.isPending || correctOpeningBalance.isPending;
 
   const form = useForm<OpeningBalanceFormData>({
     resolver: zodResolver(openingBalanceSchema) as any,
@@ -71,6 +77,23 @@ export default function OpeningBalanceForm({
     control: form.control,
     name: "items",
   });
+
+  // Correction mode: load the existing record's figures into the form
+  useEffect(() => {
+    if (!correcting) return;
+    setReason("");
+    form.reset({
+      date: new Date(correcting.date).toISOString().split("T")[0],
+      fiscalYear: correcting.fiscalYear || new Date().getFullYear().toString(),
+      note: correcting.note || "",
+      items: (correcting.items || []).map((i: any) => ({
+        accountId: i.accountId,
+        debit: i.debit || undefined,
+        credit: i.credit || undefined,
+      })),
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [correcting?.id]);
 
   // Get account type for a specific account
   const getAccountTypeForId = useCallback(
@@ -112,6 +135,10 @@ export default function OpeningBalanceForm({
       toast.error("Opening balance must be balanced (Debits = Credits)");
       return;
     }
+    if (correcting && !reason.trim()) {
+      toast.error("Please give a reason for the correction");
+      return;
+    }
 
     try {
       const items: any[] = values.items.map((item: any) => ({
@@ -126,7 +153,14 @@ export default function OpeningBalanceForm({
         note: values.note || "",
         items: items as any[],
       };
-      console.log("Submitting payload:", payload);
+      if (correcting) {
+        await correctOpeningBalance.mutateAsync({
+          id: correcting.id,
+          data: { ...payload, reason: reason.trim() },
+        });
+        onSuccess?.();
+        return;
+      }
       await setOpeningBalances.mutateAsync(payload);
       await discardDraft();
     } catch (error) {
@@ -163,7 +197,7 @@ export default function OpeningBalanceForm({
   const { banner: draftBanner, discardDraft } = useFormDraft(form, {
     feature: "opening-balance",
     label: "opening balance entry",
-    enabled: true,
+    enabled: !correcting,
   });
 
   return (
@@ -175,6 +209,22 @@ export default function OpeningBalanceForm({
         <p className="text-sm text-gray-600">
           Set initial account balances for system setup
         </p>
+        {correcting && (
+          <div className="mt-4 space-y-2 rounded-lg border border-orange-200 bg-orange-50 p-4">
+            <p className="text-sm text-orange-800">
+              You are correcting an opening balance. The original is reversed and the
+              figures below are posted in its place, in one step. Accounts that have had
+              transactions since it was entered can&apos;t be corrected here - use an
+              adjusting journal for those.
+            </p>
+            <Input
+              placeholder="Reason for correction"
+              value={reason}
+              onChange={(e) => setReason(e.target.value)}
+              className="rounded-lg border-orange-200 bg-white"
+            />
+          </div>
+        )}
       </div>
 
       <Form {...form}>
@@ -444,15 +494,15 @@ export default function OpeningBalanceForm({
             <Button
               type="submit"
               className="bg-primary text-white rounded-lg"
-              disabled={setOpeningBalances.isPending || !isBalanced}
+              disabled={isSaving || !isBalanced}
             >
-              {setOpeningBalances.isPending ? (
+              {isSaving ? (
                 <>
                   <Loader2 className="h-4 w-4 animate-spin" />
                   <span>Saving...</span>
                 </>
               ) : (
-                <span>Save Opening Balances</span>
+                <span>{correcting ? "Save Correction" : "Save Opening Balances"}</span>
               )}
             </Button>
           </div>

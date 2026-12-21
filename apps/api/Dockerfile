@@ -68,8 +68,6 @@ COPY --from=builder /app/tsconfig.build.json ./tsconfig.build.json
 
 EXPOSE 3000
 
-# Run migrations then start the app
-# CMD ["sh", "-c", "npx prisma migrate deploy && node dist/src/main"]
-CMD ["sh", "-c", "node dist/src/main"]
-
-# CMD ["sh", "-c", "npx prisma migrate deploy || echo 'migrate failed'; node dist/src/main"]
+# standalone: migrate + seed + create the group on every start (all idempotent), then run
+# the app. saas: just run the app (the deploy pipeline migrates). See scripts/docker-entrypoint.sh
+CMD ["sh", "scripts/docker-entrypoint.sh"]

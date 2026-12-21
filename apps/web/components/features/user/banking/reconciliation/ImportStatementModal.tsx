@@ -2,6 +2,9 @@
 
 import { useRef, useState } from "react";
 import * as XLSX from "xlsx";
+import { loadTable, suggestMapping, mergeMapping, isPdf, type SheetTable } from "@/lib/import/aiImport";
+import { useAiEnabled } from "@/lib/api/hooks/useAi";
+import { AiPdfNotice } from "@/components/local/shared/AiPdfNotice";
 import { CustomModal } from "@/components/local/custom/modal";
 import { MODULES } from "@/lib/types/enums";
 import { Button } from "@/components/ui/button";
@@ -115,41 +118,6 @@ function parseAmt(raw: string | number | undefined): number {
   return parseFloat(String(raw).replace(/[^0-9.\-]/g, "")) || 0;
 }
 
-function fileToSheetRows(
-  file: File,
-): Promise<{ headers: string[]; rows: (string | number)[][] }> {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = (e) => {
-      try {
-        const data = e.target?.result;
-        const wb = XLSX.read(data, { type: "array", cellDates: false });
-        const ws = wb.Sheets[wb.SheetNames[0]];
-        const raw: any[][] = XLSX.utils.sheet_to_json(ws, {
-          header: 1,
-          defval: "",
-        });
-        if (!raw.length) {
-          resolve({ headers: [], rows: [] });
-          return;
-        }
-        const headers = (raw[0] as any[]).map((h) => String(h ?? "").trim());
-        const rows = raw.slice(1).map((r) =>
-          headers.map((_, i) => {
-            const v = (r as any[])[i];
-            return v === null || v === undefined ? "" : v;
-          }),
-        );
-        resolve({ headers, rows });
-      } catch (err) {
-        reject(err);
-      }
-    };
-    reader.onerror = reject;
-    reader.readAsArrayBuffer(file);
-  });
-}
-
 const EMPTY_MAPPING: Record<TargetKey, string> = {
   date: "",
   description: "",
@@ -165,6 +133,10 @@ export default function ImportStatementModal({
   onImport,
 }: ImportStatementModalProps) {
   const inputRef = useRef<HTMLInputElement>(null);
+  const aiEnabled = useAiEnabled();
+  const [pdfConsent, setPdfConsent] = useState(false);
+  const [pdfWarnings, setPdfWarnings] = useState<string[]>([]);
+  const [fromPdf, setFromPdf] = useState(false);
   const [step, setStep] = useState<"upload" | "map">("upload");
   const [dragOver, setDragOver] = useState(false);
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
@@ -175,12 +147,15 @@ export default function ImportStatementModal({
   });
 
   const handleFile = (file: File) => {
-    const allowed = /\.(csv|xlsx|xls)$/i;
-    if (!allowed.test(file.name)) {
-      toast.error("Only CSV or Excel (.xlsx/.xls) files are supported");
+    if (isPdf(file)) {
+      if (!(aiEnabled && pdfConsent)) {
+        toast.error("Tick the AI notice below before uploading a PDF");
+        return;
+      }
+    } else if (!/\.(csv|xlsx|xls)$/i.test(file.name)) {
+      toast.error("Only CSV, Excel (.xlsx/.xls)" + (aiEnabled ? " or PDF" : "") + " files are supported");
       return;
-    }
-    if (file.size > 10 * 1024 * 1024) {
+    } else if (file.size > 10 * 1024 * 1024) {
       toast.error("File too large — max 10MB");
       return;
     }
@@ -197,24 +172,29 @@ export default function ImportStatementModal({
   const handleProceedToMapping = async () => {
     if (!selectedFile) return;
     try {
-      const { headers, rows } = await fileToSheetRows(selectedFile);
-      if (!headers.length) {
+      const t: SheetTable = await loadTable(selectedFile, "statement", {
+        pdfAllowed: aiEnabled && pdfConsent,
+      });
+      if (!t.headers.length) {
         toast.error("Could not read the file — check the format and try again");
         return;
       }
-      setCsvHeaders(headers);
-      setCsvRows(rows);
-      const auto: Record<TargetKey, string> = { ...EMPTY_MAPPING };
-      headers.forEach((h) => {
-        const matched = autoMatch(h);
-        if (matched && !auto[matched]) auto[matched] = h;
-      });
-      setMapping(auto);
-      setStep("map");
-    } catch {
-      toast.error(
-        "Failed to parse the file — it may be corrupted or in an unsupported format",
+      setCsvHeaders(t.headers);
+      setCsvRows(t.rows);
+      setFromPdf(t.fromPdf);
+      setPdfWarnings(t.warnings);
+      const ai = t.fromPdf ? {} : await suggestMapping("statement", t.headers, t.rows);
+      setMapping(
+        mergeMapping(
+          TARGET_COLUMNS.map((c) => c.key),
+          t.headers,
+          autoMatch,
+          ai,
+        ),
       );
+      setStep("map");
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "Failed to parse the file");
     }
   };
 
@@ -293,6 +273,8 @@ export default function ImportStatementModal({
     setCsvHeaders([]);
     setCsvRows([]);
     setMapping({ ...EMPTY_MAPPING });
+    setPdfWarnings([]);
+    setFromPdf(false);
     setStep("upload");
     onOpenChange(false);
   };
@@ -313,7 +295,7 @@ export default function ImportStatementModal({
       title={step === "upload" ? "Import Bank Statement" : "Map Columns"}
       description={
         step === "upload"
-          ? "Upload your bank statement file (CSV or Excel)"
+          ? "Upload your bank statement file (CSV, Excel" + (aiEnabled ? " or PDF)" : ")")
           : "Match your file columns to the fields we need"
       }
       module={MODULES.BANKING}
@@ -338,7 +320,7 @@ export default function ImportStatementModal({
             <input
               ref={inputRef}
               type="file"
-              accept=".csv,.xlsx,.xls"
+              accept={aiEnabled ? ".csv,.xlsx,.xls,.pdf" : ".csv,.xlsx,.xls"}
               className="hidden"
               onChange={(e) => {
                 const file = e.target.files?.[0];
@@ -378,12 +360,14 @@ export default function ImportStatementModal({
                     Click to upload or drag and drop
                   </p>
                   <p className="text-xs text-gray-400 mt-1">
-                    CSV, XLSX, or XLS (Max 10MB)
+                    {aiEnabled ? "CSV, XLSX, XLS or PDF (Max 10MB)" : "CSV, XLSX, or XLS (Max 10MB)"}
                   </p>
                 </div>
               </>
             )}
           </div>
+
+          {aiEnabled && <AiPdfNotice accepted={pdfConsent} onChange={setPdfConsent} />}
 
           <div className="rounded-xl border border-blue-100 bg-blue-50 p-4 text-xs text-blue-700 leading-relaxed">
             Any format works — you&apos;ll map the columns next. We support{" "}
@@ -411,6 +395,14 @@ export default function ImportStatementModal({
 
       {step === "map" && (
         <div className="space-y-5 pt-6 pb-4">
+          {fromPdf && (
+            <div className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs text-amber-800">
+              These rows were read from the PDF by AI. Check them against the document before importing.
+              {pdfWarnings.map((w) => (
+                <p key={w} className="mt-1 font-semibold">{w}</p>
+              ))}
+            </div>
+          )}
           <div
             className={`flex items-center gap-2 rounded-xl border px-4 py-3 text-xs ${
               hasAmountMapping

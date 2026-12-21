@@ -1,0 +1,17 @@
+import { Module } from '@nestjs/common';
+import { AiController } from './ai.controller';
+import { AiService } from './ai.service';
+import { AuthService } from '@/auth/auth.service';
+import { PrismaModule } from '@/prisma/prisma.module';
+import { CacheService } from '@/cache/cache.service';
+import { SubscriptionService } from '@/subscription/subscription.service';
+import { MenuService } from '@/menu/menu.service';
+import { PubsubService } from '@/cache/pubsub.service';
+import { EmailService } from '@/email/email.service';
+
+@Module({
+  imports: [PrismaModule],
+  controllers: [AiController],
+  providers: [AiService, AuthService, MenuService, SubscriptionService, CacheService, PubsubService, EmailService],
+})
+export class AiModule {}

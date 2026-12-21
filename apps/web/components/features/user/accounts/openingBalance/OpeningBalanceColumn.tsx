@@ -1,9 +1,14 @@
 "use client";
 import { Badge } from "@/components/ui/badge";
 import { Column } from "@/components/local/custom/custom-table";
+import { Button } from "@/components/ui/button";
+import { Pencil } from "lucide-react";
 import OpeningBalanceReverseAction from "./OpeningBalanceReverseAction";
 
-export function createOpeningBalanceColumns(sym: string): Column<any>[] {
+export function createOpeningBalanceColumns(
+  sym: string,
+  onCorrect?: (row: any) => void,
+): Column<any>[] {
   return [
     {
       key: "date",
@@ -87,7 +92,22 @@ export function createOpeningBalanceColumns(sym: string): Column<any>[] {
       key: "actions",
       title: "Actions",
       className: "text-xs",
-      render: (_value, row) => <OpeningBalanceReverseAction row={row} />,
+      render: (_value, row) => (
+        <div className="flex items-center gap-2">
+          {onCorrect && row.status === "Finalized" && !row.reversedBy && !row.reversalOf && (
+            <Button
+              size="sm"
+              variant="outline"
+              className="rounded-lg text-xs gap-1"
+              onClick={() => onCorrect(row)}
+            >
+              <Pencil className="w-3.5 h-3.5" />
+              Edit
+            </Button>
+          )}
+          <OpeningBalanceReverseAction row={row} />
+        </div>
+      ),
     },
   ];
 }

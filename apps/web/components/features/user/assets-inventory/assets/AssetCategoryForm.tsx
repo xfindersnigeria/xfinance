@@ -8,6 +8,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { NumberInput } from "@/components/ui/number-input";
 import { Textarea } from "@/components/ui/textarea";
+import { SearchableCombobox } from "@/components/ui/searchable-combobox";
 import {
   Form,
   FormControl,
@@ -23,6 +24,7 @@ import {
 } from "@/lib/api/hooks/useAssets";
 import type { AssetCategory } from "@/lib/api/services/assetsService";
 import { assetCategorySchema } from "./utils/schema";
+import { useAssetAccounts } from "./utils/useAssetAccounts";
 
 type FormValues = z.infer<typeof assetCategorySchema>;
 
@@ -30,6 +32,7 @@ export default function AssetCategoryForm({ category }: { category?: AssetCatego
   const isEdit = !!category;
   const create = useCreateAssetCategory();
   const update = useUpdateAssetCategory();
+  const { assetAccounts, isLoading: accountsLoading } = useAssetAccounts();
 
   const form = useForm<FormValues>({
     resolver: zodResolver(assetCategorySchema),
@@ -37,6 +40,7 @@ export default function AssetCategoryForm({ category }: { category?: AssetCatego
       name: category?.name ?? "",
       depreciationRate: category?.depreciationRate ?? undefined,
       description: category?.description ?? "",
+      costAccountId: category?.costAccountId ?? "",
     },
   });
 
@@ -49,6 +53,7 @@ export default function AssetCategoryForm({ category }: { category?: AssetCatego
       name: values.name.trim(),
       depreciationRate: values.depreciationRate!,
       description: values.description || undefined,
+      costAccountId: values.costAccountId || null,
     };
     if (isEdit) update.mutate({ id: category.id, data: payload });
     else create.mutate(payload);
@@ -85,7 +90,7 @@ export default function AssetCategoryForm({ category }: { category?: AssetCatego
                 <NumberInput className="rounded-2xl" placeholder="e.g. 20" value={field.value} onChange={field.onChange} />
               </FormControl>
               <FormDescription>
-                Straight-line on cost, full year&apos;s charge in the year of purchase.
+                Straight-line on cost, charged monthly. The purchase month counts in full.
               </FormDescription>
               {rateChanged && category.assetCount > 0 && (
                 <p className="text-sm text-amber-700">
@@ -93,6 +98,28 @@ export default function AssetCategoryForm({ category }: { category?: AssetCatego
                   this category, including prior years.
                 </p>
               )}
+              <FormMessage />
+            </FormItem>
+          )}
+        />
+
+        <FormField
+          control={form.control}
+          name="costAccountId"
+          render={({ field }) => (
+            <FormItem>
+              <FormLabel className="font-semibold">Asset Account</FormLabel>
+              <SearchableCombobox
+                options={assetAccounts}
+                value={field.value}
+                onChange={field.onChange}
+                isLoading={accountsLoading}
+                placeholder="Select the Fixed Assets account"
+                searchPlaceholder="Search accounts..."
+              />
+              <FormDescription>
+                Where assets of this class are debited when posted to the ledger.
+              </FormDescription>
               <FormMessage />
             </FormItem>
           )}

@@ -17,43 +17,29 @@ echo YOUR_TOKEN | docker login ghcr.io -u YOUR_USERNAME --password-stdin
 **2. Copy and fill the env file:**
 ```bash
 cp .env.example .env
-nano .env   # fill all values except DEFAULT_GROUP_ID for now
+nano .env   # fill every value, including STANDALONE_GROUP_NAME and STANDALONE_GROUP_EMAIL
 ```
 
 **3. Start services:**
 ```bash
 docker compose up -d
 ```
-
-**4. Run migrations and seeders in this exact order:**
-```bash
-docker compose exec api npx prisma migrate deploy
-docker compose exec api npm run seed:permissions
-docker compose exec api npm run seed:admin-role
-docker compose exec api npm run seed:modules
-docker compose exec api npm run seed:account-types
+On first start the API applies the database migrations, loads the reference data
+(permissions, administrator role, modules, account types) and creates your company
+and its first administrator. Nothing else needs running. Watch it with
+`docker compose logs -f api` - it prints the administrator login once:
 ```
-
-**5. Run standalone setup:**
-```bash
-STANDALONE_GROUP_NAME="Your Company" \
-STANDALONE_GROUP_EMAIL="admin@yourdomain.com" \
-docker compose exec api npm run setup:standalone
+Admin login: admin@yourdomain.com
+Password:    <random, shown once - change it after logging in>
 ```
+(Set `STANDALONE_ADMIN_PASSWORD` in `.env` beforehand if you would rather choose it.)
 
-**6. Copy the printed Group ID into `.env`:**
-```
-DEFAULT_GROUP_ID=<printed-id>
-```
+If a step fails, the container stops and restarts, and the log says why - the app
+never starts on a half-migrated database.
 
-**7. Restart the API:**
-```bash
-docker compose restart api
-```
+**4. Set up Nginx and SSL** (see Nginx section below).
 
-**8. Set up Nginx and SSL** (see Nginx section below).
-
-**9. Login** at your domain with the email and password printed in step 5.
+**5. Login** at your domain with the details from step 3.
 
 ---
 
@@ -123,20 +109,23 @@ When the XFinance team releases an update:
 ```bash
 docker compose pull
 docker compose up -d
-docker compose exec api npx prisma migrate deploy
 ```
-Migrations do **not** run on container startup — always run `migrate deploy`
-after pulling (it is a no-op when there is nothing new).
+Migrations run automatically when the container starts (a no-op when there is
+nothing new), so this is the whole update.
 
 Some releases also need a one-off backfill so existing data picks up new
 defaults. Each is idempotent (safe to re-run) and new entities get these
-automatically. Run them after `migrate deploy`, in this order:
+automatically. Run them after the update, in this order - the release notes say
+which ones a release needs:
 ```bash
 # Payroll payable accounts, then link statutory deductions to them
 docker compose exec api npm run backfill:payroll-accounts
 docker compose exec api npm run backfill:statutory-deductions
 # Default fixed-asset categories (skips entities that already have any)
 docker compose exec api npm run backfill:asset-categories
+# Fixed-asset accounts: adds the Office Equipment & Computers account and links
+# each default category to its asset account (needed to post assets to the ledger)
+docker compose exec api npm run backfill:asset-accounts
 ```
 
 ---

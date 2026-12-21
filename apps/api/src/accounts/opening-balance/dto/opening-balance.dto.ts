@@ -38,6 +38,13 @@ export class ReverseOpeningBalanceDto {
   reason!: string;
 }
 
+/** Corrected figures for an existing opening balance: reverse + repost in one step */
+export class CorrectOpeningBalanceDto extends CreateOpeningBalanceDto {
+  @IsString()
+  @IsNotEmpty({ message: 'A reason is required to correct an opening balance' })
+  reason!: string;
+}
+
 export class UpdateOpeningBalanceDto {
   @IsDate()
   @Type(() => Date)

@@ -85,6 +85,21 @@ export class CreateJournalDto {
   // entityId: string;
 }
 
+export class ReverseJournalDto {
+  @ApiPropertyOptional({ example: 'Posted to the wrong account' })
+  @IsString()
+  @IsOptional()
+  reason?: string;
+
+  @ApiPropertyOptional({
+    example: '2025-01-31',
+    description: 'Date of the reversal entry (defaults to today)',
+  })
+  @IsDateString()
+  @IsOptional()
+  date?: string;
+}
+
 export class UpdateJournalDto {
   @ApiPropertyOptional({ example: 'Payment for office rent - corrected' })
   @IsString()

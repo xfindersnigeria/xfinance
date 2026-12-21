@@ -17,6 +17,15 @@ export class CreateAssetCategoryDto {
   @IsString()
   @IsOptional()
   description?: string;
+
+  @ApiPropertyOptional({
+    description:
+      'Fixed Assets account that assets of this class are debited to when posted (null clears it)',
+    nullable: true,
+  })
+  @IsString()
+  @IsOptional()
+  costAccountId?: string | null;
 }
 
 export class UpdateAssetCategoryDto extends PartialType(CreateAssetCategoryDto) {}

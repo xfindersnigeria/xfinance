@@ -49,7 +49,7 @@ export default function UserEditForm({ userId }: UserEditFormProps) {
   const { data: user, isLoading } = useUser(userId);
   const { mutateAsync: updateUser, isPending } = useUpdateUser();
   const { data: rolesData } = useRoles({});
-  const { data: entitiesData } = useEntities();
+  const { data: entitiesData } = useEntities({ limit: 500 });
 
   const roles: any[] = (rolesData as any)?.data || [];
   const entities: any[] = (entitiesData as any)?.entities || [];

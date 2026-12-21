@@ -221,6 +221,27 @@ export const useSetOpeningBalances = (
   });
 };
 
+export const useCorrectOpeningBalance = (
+  options?: UseMutationOptions<any, Error, { id: string; data: Parameters<typeof accountsService.correctOpeningBalance>[1] }>,
+) => {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: ({ id, data }) => accountsService.correctOpeningBalance(id, data),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["accounts"] });
+      queryClient.invalidateQueries({ queryKey: ["openingBalances"] });
+      toast.success("Opening balance corrected successfully");
+    },
+    onError: (error) => {
+      toast.error(
+        error instanceof Error ? error.message : "Failed to correct opening balance",
+      );
+    },
+    ...options,
+  });
+};
+
 export const useReverseOpeningBalance = (
   options?: UseMutationOptions<any, Error, { id: string; reason: string }>,
 ) => {
@@ -683,6 +704,29 @@ export const useDeleteJournal = (
     onError: (error) => {
       toast.error(
         error instanceof Error ? error.message : "Failed to delete journal",
+      );
+    },
+    ...options,
+  });
+};
+
+export const useReverseJournal = (
+  options?: UseMutationOptions<any, Error, { id: string; reason?: string }>,
+) => {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: ({ id, reason }) => accountsService.reverseJournal(id, reason),
+    onSuccess: (_, { id }) => {
+      queryClient.invalidateQueries({ queryKey: ["journals"] });
+      queryClient.invalidateQueries({ queryKey: ["journalLines"] });
+      queryClient.invalidateQueries({ queryKey: ["journals", "detail", id] });
+      queryClient.invalidateQueries({ queryKey: ["accounts"] });
+      toast.success("Journal reversed successfully");
+    },
+    onError: (error) => {
+      toast.error(
+        error instanceof Error ? error.message : "Failed to reverse journal",
       );
     },
     ...options,
