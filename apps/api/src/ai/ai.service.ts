@@ -33,6 +33,8 @@ export interface ExtractedTable {
  * The API key is read from GEMINI_API_KEY and sent in a header (never in the
  * URL). Neither the key nor any document content is logged.
  */
+const ROLES = ['date', 'valueDate', 'description', 'reference', 'debit', 'credit', 'amount', 'balance'];
+
 @Injectable()
 export class AiService {
   private readonly logger = new Logger(AiService.name);
@@ -148,6 +150,49 @@ export class AiService {
       }
     }
     return { mapping, source: 'ai' };
+  }
+
+  /**
+   * Work out the layout of a bank statement the built-in reader could not
+   * understand: which row holds the headings and what each column is. Only the
+   * first rows are sent, with emails, long numbers and long text masked.
+   */
+  async statementLayout(
+    userId: string,
+    topRows: unknown[][],
+  ): Promise<{ headerRow: number | null; columns: Record<string, string> }> {
+    if (!this.enabled) return { headerRow: null, columns: {} };
+    this.throttle(userId);
+
+    const rows = topRows.slice(0, 30).map((r) =>
+      (Array.isArray(r) ? r : []).slice(0, 20).map((c) => redactCell(typeof c === 'string' ? c.replace(/\s+/g, ' ') : c)),
+    );
+    const width = Math.max(0, ...rows.map((r) => r.length));
+    const prompt = [
+      'Below are the first rows of a bank statement spreadsheet (index = position, starting at 0).',
+      'It may have a letterhead, account details, merged or misaligned headings, and the data rows may be laid out differently from the headings.',
+      'Find the index of the row where the transaction table\'s data begins by naming the heading row, and say what each column index holds.',
+      `Column roles allowed: ${ROLES.join(', ')}, other.`,
+      'Judge columns from the DATA rows, not only the headings. Money going out is "debit", money coming in is "credit". Use "amount" only when one column holds both.',
+      'If you are not sure, answer headerRow null. Never guess.',
+      '',
+      JSON.stringify(rows),
+      '',
+      'Answer as JSON: {"headerRow": number|null, "columns": {"<columnIndex>": "<role>"}}.',
+    ].join('\n');
+
+    const answer: any = await this.generate([{ text: prompt }]);
+    const headerRow = Number.isInteger(answer?.headerRow) && answer.headerRow >= 0 && answer.headerRow < rows.length ? answer.headerRow : null;
+    const columns: Record<string, string> = {};
+    const used = new Set<string>();
+    for (const [idx, role] of Object.entries(answer?.columns ?? {})) {
+      const i = Number(idx);
+      if (!Number.isInteger(i) || i < 0 || i >= width) continue;
+      if (typeof role !== 'string' || !ROLES.includes(role) || used.has(role)) continue;
+      columns[String(i)] = role;
+      used.add(role);
+    }
+    return { headerRow, columns };
   }
 
   /**

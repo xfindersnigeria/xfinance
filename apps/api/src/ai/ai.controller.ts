@@ -48,6 +48,15 @@ export class AiController {
     return this.ai.mapColumns(req.user?.id as string, body.purpose, body.headers as string[], sample);
   }
 
+  @Post('statement-layout')
+  async statementLayout(@Body() body: { rows?: unknown }, @Req() req: any) {
+    if (!getEffectiveEntityId(req)) throw new BadRequestException('Entity ID is required');
+    if (!Array.isArray(body?.rows) || body.rows.length === 0 || body.rows.length > 60) {
+      throw new BadRequestException('rows must be the first rows of the sheet');
+    }
+    return this.ai.statementLayout(req.user?.id as string, body.rows as unknown[][]);
+  }
+
   @Post('extract-table')
   @UseInterceptors(FileInterceptor('file', { limits: { fileSize: MAX_PDF_BYTES } }))
   async extractTable(

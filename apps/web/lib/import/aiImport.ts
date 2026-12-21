@@ -1,5 +1,5 @@
 import * as XLSX from "xlsx";
-import { analyzeStatement, detectHeaderRow, statementToTable, type Cell } from "./statementTable";
+import { analyzeStatement, detectHeaderRow, statementToTable, type Cell, type Role, type StatementAnalysis } from "./statementTable";
 import { apiClient } from "@/lib/api/client";
 
 /** What an import screen needs from the uploaded table (must match the server's ai-targets) */
@@ -154,4 +154,40 @@ export function mergeMapping<K extends string>(
   }
   for (const k of keys) if (ai[k]) out[k] = ai[k];
   return out;
+}
+
+const problemScore = (a: StatementAnalysis | null) =>
+  a === null
+    ? Number.POSITIVE_INFINITY
+    : a.unreadable.length * 3 +
+      a.rows.filter((r) => r.flags.some((f) => f.startsWith("Balance") || f.startsWith("Date") || f.startsWith("No amount"))).length +
+      (a.reconciles === false ? 5 : 0);
+
+/**
+ * Read a bank statement: the built-in reader first (exact, checked against the running balance).
+ * When it finds no table or leaves problems and AI is available, the AI works out the layout from
+ * the first rows (masked) and the same reader is run with it. The cleaner of the two wins, so the
+ * AI can only help. The caller always shows the result for review.
+ */
+export async function readStatement(
+  raw: Cell[][],
+  aiEnabled: boolean,
+): Promise<{ analysis: StatementAnalysis | null; usedAi: boolean }> {
+  const builtIn = analyzeStatement(raw);
+  if (builtIn && problemScore(builtIn) === 0) return { analysis: builtIn, usedAi: false };
+  if (!aiEnabled) return { analysis: builtIn, usedAi: false };
+  try {
+    const layout = await apiClient<{ headerRow: number | null; columns: Record<string, string> }>("ai/statement-layout", {
+      method: "POST",
+      body: JSON.stringify({ rows: raw.slice(0, 30) }),
+    });
+    if (layout.headerRow === null) return { analysis: builtIn, usedAi: false };
+    const columns: Record<number, Role> = {};
+    for (const [i, role] of Object.entries(layout.columns ?? {})) columns[Number(i)] = role as Role;
+    const viaAi = analyzeStatement(raw, { headerRow: layout.headerRow, columns });
+    if (viaAi && viaAi.rows.length && problemScore(viaAi) < problemScore(builtIn)) return { analysis: viaAi, usedAi: true };
+  } catch {
+    // AI is optional: fall back to what the built-in reader found
+  }
+  return { analysis: builtIn, usedAi: false };
 }

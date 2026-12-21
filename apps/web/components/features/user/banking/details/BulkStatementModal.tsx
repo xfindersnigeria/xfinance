@@ -7,7 +7,7 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Upload, CheckCircle2, AlertTriangle } from "lucide-react";
 import { toast } from "sonner";
-import { fileToRawGrid, isPdf, loadTable } from "@/lib/import/aiImport";
+import { fileToRawGrid, isPdf, loadTable, readStatement } from "@/lib/import/aiImport";
 import { analyzeStatement, type StatementAnalysis, type StatementRow } from "@/lib/import/statementTable";
 import { useAiEnabled } from "@/lib/api/hooks/useAi";
 import { AiPdfNotice } from "@/components/local/shared/AiPdfNotice";
@@ -44,6 +44,7 @@ export default function BulkStatementModal({ open, onOpenChange, accountId, acco
   const [step, setStep] = useState<Step>("upload");
   const [busy, setBusy] = useState(false);
   const [analysis, setAnalysis] = useState<StatementAnalysis | null>(null);
+  const [usedAi, setUsedAi] = useState(false);
   const [lines, setLines] = useState<Line[]>([]);
   const [importId, setImportId] = useState(() => newImportId());
   const [result, setResult] = useState<{ income: number; expense: number } | null>(null);
@@ -57,6 +58,7 @@ export default function BulkStatementModal({ open, onOpenChange, accountId, acco
   function reset() {
     setStep("upload");
     setAnalysis(null);
+    setUsedAi(false);
     setLines([]);
     setResult(null);
     setImportId(newImportId());
@@ -80,7 +82,9 @@ export default function BulkStatementModal({ open, onOpenChange, accountId, acco
         t.warnings.forEach((w) => toast.warning(w, { duration: 12000 }));
         a = analyzeStatement([t.headers, ...t.rows], { headerRow: 0 });
       } else {
-        a = analyzeStatement(await fileToRawGrid(file));
+        const read = await readStatement(await fileToRawGrid(file), aiEnabled);
+        a = read.analysis;
+        setUsedAi(read.usedAi);
       }
       if (!a || !a.rows.length) {
         toast.error(
@@ -246,6 +250,14 @@ export default function BulkStatementModal({ open, onOpenChange, accountId, acco
                 <p className="font-semibold">{analysis.closing !== null ? fmtAmount(analysis.closing, sym) : "-"}</p>
               </div>
             </div>
+
+            {usedAi && (
+              <div className="rounded-lg border border-blue-200 bg-blue-50 p-3 text-sm text-blue-900">
+                This layout was not one we recognise, so AI helped find the table and its columns. Amounts and
+                directions still come from the file's Debit/Credit columns and are checked against the balances -
+                review the rows before importing.
+              </div>
+            )}
 
             {analysis.reconciles === true && analysis.chainOk ? (
               <div className="flex items-start gap-2 rounded-lg border border-green-200 bg-green-50 p-3 text-sm text-green-800">
