@@ -13,6 +13,15 @@ export function createAccountsDetailsColumns(sym: string) {
       ),
     },
     {
+      key: "createdAt",
+      title: "Posted on",
+      render: (value: unknown) => (
+        <span className="text-xs text-gray-600">
+          {value ? format(new Date(value as string), "dd MMM yyyy, HH:mm") : "—"}
+        </span>
+      ),
+    },
+    {
       key: "description",
       title: "Description",
       render: (value: unknown) => (

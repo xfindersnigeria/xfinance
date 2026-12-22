@@ -29,6 +29,20 @@ export const getManualJournalColumns = (
     },
   },
   {
+    key: "createdAt",
+    title: "Posted on",
+    className: "text-xs",
+    render: (value) => {
+      if (!value) return <span>-</span>;
+      const d = new Date(value);
+      return (
+        <span className="text-gray-700">
+          {isNaN(d.getTime()) ? "-" : d.toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })}
+        </span>
+      );
+    },
+  },
+  {
     key: "description",
     title: "Description",
     className: "text-xs",

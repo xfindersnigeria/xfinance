@@ -348,19 +348,33 @@ export class JournalService {
       );
     }
 
-    // Only manual-journal postings can be reversed here. Entries written by other
-    // modules (opening balances, invoices, payroll...) must be reversed where
-    // they were created, or their source record would be left out of step.
-    const posted = await this.prisma.accountTransaction.count({
+    // Manual journals, and the ledger entries of expenses and income receipts
+    // (e.g. "posted to the wrong account"), can be reversed here. Opening balances,
+    // invoices, bills, payments and payroll must be corrected where they were
+    // created, or their source record would be left out of step with the ledger.
+    const posted = await this.prisma.accountTransaction.findMany({
       where: {
-        relatedEntityId: id,
-        relatedEntityType: 'Journal',
-        type: 'JOURNAL_ENTRY',
+        entityId,
+        OR: [
+          { relatedEntityId: id, relatedEntityType: 'Journal' },
+          { reference: original.reference },
+        ],
       },
+      select: { relatedEntityType: true },
+      distinct: ['relatedEntityType'],
     });
-    if (posted === 0) {
+    if (posted.length === 0) {
       throw new BadRequestException(
-        'This journal has not been posted to the ledger yet, or was created by another module (e.g. opening balance). Reverse it from where it was created.',
+        'This journal has not been posted to the ledger yet, so there is nothing to reverse.',
+      );
+    }
+    const REVERSIBLE_SOURCES = ['Journal', 'Expense', 'Receipt'];
+    const blocked = posted.find(
+      (p) => !p.relatedEntityType || !REVERSIBLE_SOURCES.includes(p.relatedEntityType),
+    );
+    if (blocked) {
+      throw new BadRequestException(
+        `This entry was created by ${blocked.relatedEntityType ?? 'another module'} (opening balance, invoice, bill, payment or payroll). Reverse it from where it was created.`,
       );
     }
 

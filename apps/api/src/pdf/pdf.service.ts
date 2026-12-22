@@ -42,8 +42,9 @@ export class PdfService implements OnModuleDestroy {
         '--disable-setuid-sandbox',
         '--disable-dev-shm-usage',
         '--disable-gpu',
-        // --single-process is Linux-only; crashes Chromium on Windows
-        ...(process.platform === 'linux' ? ['--single-process'] : []),
+        // --no-zygote is Linux-only. (--single-process was dropped: it made large
+        // reports ~40% slower and pushed them past the 30s render limit.)
+        ...(process.platform === 'linux' ? ['--no-zygote'] : []),
       ];
       this.browser = await puppeteer.launch({
         executablePath: executablePath || undefined,
@@ -135,8 +136,10 @@ export class PdfService implements OnModuleDestroy {
     const browser = await this.getBrowser();
     const page = await browser.newPage();
     try {
-      await page.setContent(htmlWithCss, { waitUntil: 'domcontentloaded' });
+      // A long report (thousands of ledger rows) takes well over puppeteer's default 30s
+      await page.setContent(htmlWithCss, { waitUntil: 'domcontentloaded', timeout: 120_000 });
       const pdf = await page.pdf({
+        timeout: 180_000,
         format: options.format ?? 'A4',
         landscape: !!options.landscape,
         printBackground: true,

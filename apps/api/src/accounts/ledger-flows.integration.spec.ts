@@ -337,6 +337,14 @@ d('ledger flows (integration)', () => {
       expect(o.pending.some((p: any) => p.year === prev.year && p.month === prev.month)).toBe(false);
     });
 
+    it('finds the depreciation accounts when the default code is missing (renamed to 5260-02)', async () => {
+      const exp = await prisma.account.findUnique({ where: { id: acct['Depreciation Expense'] } });
+      await prisma.account.update({ where: { id: exp.id }, data: { code: '5260-02', name: 'Depreciation & Amortization' } });
+      const found = await (posting as any).findAccount(entityId, '5260-01', 'Depreciation Expense');
+      expect(found?.id).toBe(exp.id);
+      await prisma.account.update({ where: { id: exp.id }, data: { code: exp.code, name: exp.name } });
+    });
+
     it('cannot reverse a depreciation journal, but reversing the purchase un-posts the asset', async () => {
       const run = await prisma.assetDepreciationRun.findFirst({ where: { entityId } });
       await expect(journals.reverse(run.journalId, entityId, groupId, {})).rejects.toThrow(/depreciation run/);
@@ -548,7 +556,14 @@ d('ledger flows (integration)', () => {
       expect(day((await prisma.journal.findFirst({ where: { entityId, reference: eTx[0].reference } })).date)).toBe('2026-01-31');
       expect(run('--apply')).toContain('0 ledger rows, 0 journals'); // idempotent
 
-      await prisma.accountTransaction.deleteMany({ where: { entityId, relatedEntityId: { in: [expenseJob.data.expenseId, receiptJob.data.receiptId] } } });
+      // An expense posted to the wrong account can be reversed from the journal list
+      // (it used to fail: "not posted to the ledger yet, or created by another module")
+      const reversal = await journals.reverse(ej.id, entityId, groupId, { reason: 'wrong account' });
+      expect(reversal.reversalOfId).toBe(ej.id);
+      await drain();
+      expect((await prisma.journal.findUnique({ where: { id: ej.id } })).status).toBe('Reversed');
+
+      await prisma.accountTransaction.deleteMany({ where: { entityId, relatedEntityId: { in: [expenseJob.data.expenseId, receiptJob.data.receiptId, reversal.id] } } });
       await prisma.receiptItem.deleteMany({ where: { receipt: { entityId } } });
       await prisma.receipt.deleteMany({ where: { entityId } });
       await prisma.expenses.deleteMany({ where: { entityId } });

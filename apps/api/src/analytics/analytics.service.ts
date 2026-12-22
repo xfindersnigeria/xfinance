@@ -1,4 +1,5 @@
 import { HttpException, HttpStatus, Injectable, Logger } from '@nestjs/common';
+import { round2 } from '../lib/money.util';
 import { PrismaService } from '@/prisma/prisma.service';
 import {
   KPIDto,
@@ -376,7 +377,28 @@ export class AnalyticsService {
       let current = new Date(dateRange.startDate);
       current.setDate(1);
 
-      let runningBalance = 0;
+      // Read the ledger of the bank-linked accounts: the same source as the bank
+      // balance, so the chart's closing balance agrees with the bank accounts.
+      // (It used to add up invoices/receipts/expenses and so missed owner
+      // contributions, journals, transfers and opening balances, and dated
+      // expenses by the day they were keyed in.)
+      const bankAccounts = await this.prisma.bankAccount.findMany({
+        where: { entityId },
+        select: { linkedAccountId: true },
+      });
+      const cashIds = bankAccounts.map((b) => b.linkedAccountId);
+      const firstMonth = new Date(current);
+      firstMonth.setHours(0, 0, 0, 0);
+
+      const opening = cashIds.length
+        ? await this.prisma.accountTransaction.aggregate({
+            where: { entityId, accountId: { in: cashIds }, date: { lt: firstMonth } },
+            _sum: { debitAmount: true, creditAmount: true },
+          })
+        : null;
+      let runningBalance = round2(
+        (opening?._sum.debitAmount || 0) - (opening?._sum.creditAmount || 0),
+      );
 
       while (current <= dateRange.endDate) {
         const start = new Date(current);
@@ -396,54 +418,20 @@ export class AnalyticsService {
         const year = start.getFullYear();
         const monthLabel = `${month} '${year.toString().slice(-2)}`;
 
-        // Inflow: cash actually received this month — invoice payments (by
-        // paidAt) + Completed receipts.
-        const [paymentsInflow, receiptsInflow] = await Promise.all([
-          this.prisma.paymentReceived.aggregate({
-            where: {
-              entityId,
-              paidAt: { gte: start, lte: effectiveEnd },
-            },
-            _sum: { amount: true },
-          }),
-          this.prisma.receipt.aggregate({
-            where: {
-              entityId,
-              status: 'Completed',
-              date: { gte: start, lte: effectiveEnd },
-            },
-            _sum: { total: true },
-          }),
-        ]);
+        const sums = cashIds.length
+          ? await this.prisma.accountTransaction.aggregate({
+              where: {
+                entityId,
+                accountId: { in: cashIds },
+                date: { gte: start, lte: effectiveEnd },
+              },
+              _sum: { debitAmount: true, creditAmount: true },
+            })
+          : null;
+        const inflow = round2(sums?._sum.debitAmount || 0);
+        const outflow = round2(sums?._sum.creditAmount || 0);
 
-        const inflow =
-          (paymentsInflow._sum.amount || 0) +
-          (receiptsInflow._sum.total || 0);
-
-        // Outflow: Approved expenses + Bill payments
-        const [expensesOutflow, billPayments] = await Promise.all([
-          this.prisma.expenses.aggregate({
-            where: {
-              entityId,
-              status: 'approved',
-              createdAt: { gte: start, lte: effectiveEnd },
-            },
-            _sum: { amount: true },
-          }),
-          this.prisma.paymentMade.aggregate({
-            where: {
-              entityId,
-              paymentDate: { gte: start, lte: effectiveEnd },
-            },
-            _sum: { amount: true },
-          }),
-        ]);
-
-        const outflow =
-          (expensesOutflow._sum?.amount || 0) +
-          (billPayments._sum?.amount || 0);
-
-        runningBalance = Number((runningBalance + inflow - outflow).toFixed(2));
+        runningBalance = round2(runningBalance + inflow - outflow);
 
         cashFlowData.push({ month: monthLabel, inflow, outflow, balance: runningBalance });
 

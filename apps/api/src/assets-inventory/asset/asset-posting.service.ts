@@ -208,6 +208,23 @@ export class AssetPostingService {
   }
 
   /**
+   * The exact default code first, then the same account by name, then any account
+   * in the same code family (e.g. 5260-02 when 5260-01 was renamed or removed).
+   */
+  private async findAccount(entityId: string, code: string, name: string) {
+    const exact = await this.prisma.account.findFirst({ where: { entityId, code } });
+    if (exact) return exact;
+    const byName = await this.prisma.account.findFirst({
+      where: { entityId, name: { equals: name, mode: 'insensitive' } },
+    });
+    if (byName) return byName;
+    return this.prisma.account.findFirst({
+      where: { entityId, code: { startsWith: code.split('-')[0] } },
+      orderBy: { code: 'asc' },
+    });
+  }
+
+  /**
    * Post one closed month's depreciation. Only months that have fully ended can
    * be posted (an asset bought later in the month still takes that whole month).
    * Safe to call twice: the unique (entity, year, month) run row makes a repeat fail
@@ -239,12 +256,12 @@ export class AssetPostingService {
     }
 
     const [expense, accumulated] = await Promise.all([
-      this.prisma.account.findFirst({ where: { entityId, code: DEPRECIATION_EXPENSE_CODE } }),
-      this.prisma.account.findFirst({ where: { entityId, code: ACCUMULATED_DEPRECIATION_CODE } }),
+      this.findAccount(entityId, DEPRECIATION_EXPENSE_CODE, 'Depreciation Expense'),
+      this.findAccount(entityId, ACCUMULATED_DEPRECIATION_CODE, 'Accumulated Depreciation'),
     ]);
     if (!expense || !accumulated) {
       throw new BadRequestException(
-        `The Depreciation Expense (${DEPRECIATION_EXPENSE_CODE}) and Accumulated Depreciation (${ACCUMULATED_DEPRECIATION_CODE}) accounts must exist for this entity`,
+        `This entity needs a Depreciation Expense account (code ${DEPRECIATION_EXPENSE_CODE.split('-')[0]}) and an Accumulated Depreciation account (code ${ACCUMULATED_DEPRECIATION_CODE.split('-')[0]}) before depreciation can be posted. Add the missing one in the Chart of Accounts.`,
       );
     }
 
