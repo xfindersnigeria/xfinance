@@ -20,6 +20,7 @@ const SOURCES: { type: string; model: string; field: string }[] = [
   { type: 'Bill', model: 'bills', field: 'billDate' },
   { type: 'PaymentReceived', model: 'paymentReceived', field: 'paidAt' },
   { type: 'PaymentMade', model: 'paymentMade', field: 'paymentDate' },
+  { type: 'OpeningBalance', model: 'openingBalance', field: 'date' },
 ];
 
 async function main() {
