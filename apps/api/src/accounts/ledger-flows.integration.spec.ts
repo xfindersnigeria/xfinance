@@ -490,6 +490,70 @@ d('ledger flows (integration)', () => {
       await prisma.expenses.deleteMany({ where: { entityId } });
     });
 
+    it('posts expenses and receipts on the transaction date, not the day they were posted', async () => {
+      const { ExpensesService } = await import('@/purchases/expenses/expenses.service');
+      const { ReceiptService } = await import('@/sales/receipt/receipt.service');
+      const jobs: any[] = [];
+      const bullmq = { addJob: async () => undefined, addBulkJobs: async (j: any[]) => void jobs.push(...j) } as any;
+      const cache = { invalidateEntityDashboardCache: async () => undefined } as any;
+      const expenses = new ExpensesService(prisma, {} as any, bullmq, cache);
+      const receipts = new ReceiptService(prisma, bullmq, cache, {} as any);
+
+      await expenses.bulkImportExpenses(
+        { importId: `dx${sfx}`, paymentAccountId: acct['Kobo Bank'], items: [
+          { key: '1', date: '2026-01-31', description: 'Back-dated fee', amount: 80, expenseAccountId: acct['Kobo Fees'] },
+        ] } as any, entityId, groupId,
+      );
+      await receipts.bulkImportReceipts(
+        { importId: `dr${sfx}`, depositTo: acct['Kobo Bank'], items: [
+          { key: '1', date: '2026-01-17', description: 'Back-dated income', amount: 90, incomeAccountId: acct['Kobo Sales'] },
+        ] } as any, entityId, groupId,
+      );
+      const expenseJob = jobs.find((j) => j.data?.expenseId);
+      const receiptJob = jobs.find((j) => j.data?.receiptId);
+      await processor.handleExpenseJournalPosting({ id: 'dx', data: expenseJob.data });
+      await processor.handleReceiptJournalPosting({ id: 'dr', data: receiptJob.data });
+
+      const day = (d: Date) => d.toISOString().slice(0, 10);
+      const eTx = await prisma.accountTransaction.findMany({ where: { entityId, relatedEntityId: expenseJob.data.expenseId } });
+      const rTx = await prisma.accountTransaction.findMany({ where: { entityId, relatedEntityId: receiptJob.data.receiptId } });
+      expect(eTx.length).toBeGreaterThan(0);
+      expect(rTx.length).toBeGreaterThan(0);
+      eTx.forEach((t: any) => expect(day(t.date)).toBe('2026-01-31'));
+      rTx.forEach((t: any) => expect(day(t.date)).toBe('2026-01-17'));
+      // the journals carry the transaction date too, and the posting time is still recorded
+      const ej = await prisma.journal.findFirst({ where: { entityId, reference: eTx[0].reference } });
+      expect(day(ej.date)).toBe('2026-01-31');
+      expect(eTx[0].createdAt.getTime()).toBeGreaterThan(new Date('2026-06-01').getTime());
+      const exp = await prisma.expenses.findUnique({ where: { id: expenseJob.data.expenseId } });
+      expect(exp.postedAt).toBeTruthy();
+
+      // Rows posted the old way (stamped with the posting time) are corrected by the backfill,
+      // which previews first and only changes anything with --apply
+      const now = new Date();
+      await prisma.accountTransaction.updateMany({ where: { entityId, relatedEntityId: expenseJob.data.expenseId }, data: { date: now } });
+      await prisma.journal.updateMany({ where: { entityId, reference: eTx[0].reference }, data: { date: now } });
+      const { execFileSync } = await import('child_process');
+      const run = (...args: string[]) =>
+        execFileSync('npx', ['ts-node', 'seeders/backfill-transaction-dates.ts', ...args], {
+          cwd: process.cwd(), env: process.env, encoding: 'utf8',
+        });
+      const preview = run();
+      expect(preview).toContain('DRY RUN');
+      const still = await prisma.accountTransaction.findFirst({ where: { entityId, relatedEntityId: expenseJob.data.expenseId } });
+      expect(day(still.date)).toBe(day(now));
+      run('--apply');
+      const fixed = await prisma.accountTransaction.findMany({ where: { entityId, relatedEntityId: expenseJob.data.expenseId } });
+      fixed.forEach((t: any) => expect(day(t.date)).toBe('2026-01-31'));
+      expect(day((await prisma.journal.findFirst({ where: { entityId, reference: eTx[0].reference } })).date)).toBe('2026-01-31');
+      expect(run('--apply')).toContain('0 ledger rows, 0 journals'); // idempotent
+
+      await prisma.accountTransaction.deleteMany({ where: { entityId, relatedEntityId: { in: [expenseJob.data.expenseId, receiptJob.data.receiptId] } } });
+      await prisma.receiptItem.deleteMany({ where: { receipt: { entityId } } });
+      await prisma.receipt.deleteMany({ where: { entityId } });
+      await prisma.expenses.deleteMany({ where: { entityId } });
+    });
+
     it('credits the income account chosen for a receipt, and rejects a non-revenue one', async () => {
       const { ReceiptService } = await import('@/sales/receipt/receipt.service');
       const jobs: any[] = [];

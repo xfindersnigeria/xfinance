@@ -196,6 +196,10 @@ Steps required for every fresh standalone setup before the app is usable:
    Office Equipment & Computers account and links each default-named category to
    its asset account. New entities get this automatically.
 
+11. If migrating an existing deployment onto the transaction-date fix (Goal 29), run
+   `npm run backfill:transaction-dates` (from `apps/api/`) to preview, then
+   `npm run backfill:transaction-dates -- --apply`. Idempotent.
+
 ## Settings Module — Conventions
 
 ### Settings backend folder: `apps/api/src/settings/`
@@ -282,6 +286,7 @@ Frontend components exist for these but backend endpoints may not. These were NO
   - **Account suggestions** (`apps/api/src/ai/account-suggest.service.ts`, `POST ai/suggest-accounts`): past postings of the same description "shape" first (no AI), then AI for the rest; the AI sees only shapes (`description-shape.util.ts`: first words, numbers dropped, at most two words after to/from, nothing after `/MOB/`), the chart and aggregated past patterns. Confidence ≥ 0.85 fills the account; lower is shown as "Review: suggested X (n%)". AI confidence is capped at 0.9.
   - **AI reconciliation matching** (`match-suggest.service.ts`, `POST ai/suggest-matches`, button "AI Match Leftovers"): the code allows only same-direction, same-amount (to the kobo), ≤60-day pairs; the AI only chooses among them; one-to-one; the user confirms in `AiMatchDialog`.
   - **Drafts**: statement review autosaves and resumes; `useDraft` now exposes `flush()` and saves on close, tab hide and unmount (previously closing within 500 ms of an edit lost it).
+  - **Ledger dates**: the posting jobs for expenses, receipts, invoices, bills and payments (received/made) now date the journal and ledger rows on the document's own date (`BullmqProcessor.transactionDate`), not on the day they were posted; `postedAt` / `AccountTransaction.createdAt` still record the posting time. Rows posted before this fix are corrected with `npm run backfill:transaction-dates` (preview) then `-- --apply` (idempotent). Payroll postings still use the posting date.
   - **Fixes**: manual journals with two lines on one account were rejected with a blank "Accounts not found" (`journal.service.ts`); asset categories table has a Book Value column and a 3-dot actions menu.
 
 ## TODO (pending data / schema additions)

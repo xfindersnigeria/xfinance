@@ -606,6 +606,16 @@ export class BullmqProcessor extends WorkerHost {
    * Handle invoice journal posting job
    * Posts invoice to journal and updates account balances
    */
+  /**
+   * The date a transaction happened: the source document's own date. Falls back to the posting
+   * time only if the document has no usable date.
+   */
+  private async transactionDate(tx: any, model: string, id: string, field: string, fallback: Date): Promise<Date> {
+    const row = await tx[model].findUnique({ where: { id }, select: { [field]: true } });
+    const d = row?.[field];
+    return d instanceof Date && !Number.isNaN(d.getTime()) ? d : fallback;
+  }
+
   async handleInvoiceJournalPosting(job: Job): Promise<any> {
     const { invoiceId, invoiceData } = job.data as {
       invoiceId: string;
@@ -818,12 +828,15 @@ export class BullmqProcessor extends WorkerHost {
       await this.prisma.$transaction(async (tx) => {
         const journalRef = generateJournalReference('INV');
         const postedAt = new Date();
+        // The ledger date is the day the transaction happened (the document's own date), so monthly
+        // reports fall in the right month; postedAt only records when it was posted in the software.
+        const entryDate = await this.transactionDate(tx, 'invoice', invoiceId, 'invoiceDate', postedAt);
 
         // Create journal
         await tx.journal.create({
           data: {
             description: `Invoice ${invoiceData.invoiceNumber} posted`,
-            date: postedAt,
+            date: entryDate,
             reference: journalRef,
             entityId: invoiceData.entityId,
             groupId: invoiceEntity!.groupId,
@@ -859,7 +872,7 @@ export class BullmqProcessor extends WorkerHost {
           journalLines.map((line, index) => {
             const accountWithBank = accountMeta[index];
             const txData: any = {
-              date: postedAt,
+              date: entryDate,
               description: `Invoice ${invoiceData.invoiceNumber} posted to journal`,
               reference: journalRef,
               type: accountWithBank?.hasBankAccount ? 'BANK' : 'INVOICE_POSTING',
@@ -1025,12 +1038,15 @@ export class BullmqProcessor extends WorkerHost {
       await this.prisma.$transaction(async (tx) => {
         const journalRef = generateJournalReference('PAY');
         const postedAt = new Date();
+        // The ledger date is the day the transaction happened (the document's own date), so monthly
+        // reports fall in the right month; postedAt only records when it was posted in the software.
+        const entryDate = await this.transactionDate(tx, 'paymentReceived', paymentId, 'paidAt', postedAt);
 
         // Create journal
         await tx.journal.create({
           data: {
             description: `Payment ${paymentData.paymentNumber} received`,
-            date: postedAt,
+            date: entryDate,
             reference: journalRef,
             entityId: paymentData.entityId,
             groupId: paymentData.groupId,
@@ -1068,7 +1084,7 @@ export class BullmqProcessor extends WorkerHost {
             const glAccountUpdate = updatedAccounts[index];
 
             const txData: any = {
-              date: postedAt,
+              date: entryDate,
               description: `Payment ${paymentData.paymentNumber} received and posted to journal`,
               reference: journalRef,
               type: accountWithBank?.hasBankAccount
@@ -1405,12 +1421,15 @@ export class BullmqProcessor extends WorkerHost {
       await this.prisma.$transaction(async (tx) => {
         const journalRef = generateJournalReference('RCT');
         const postedAt = new Date();
+        // The ledger date is the day the transaction happened (the document's own date), so monthly
+        // reports fall in the right month; postedAt only records when it was posted in the software.
+        const entryDate = await this.transactionDate(tx, 'receipt', receiptId, 'date', postedAt);
 
         // Create journal
         await tx.journal.create({
           data: {
             description: `Receipt ${receiptData.receiptNumber} posted`,
-            date: postedAt,
+            date: entryDate,
             reference: journalRef,
             entityId: receiptData.entityId,
             groupId: receiptData.groupId,
@@ -1446,7 +1465,7 @@ export class BullmqProcessor extends WorkerHost {
           journalLines.map((line, index) => {
             const accountWithBank = accountMeta[index];
             const txData: any = {
-              date: postedAt,
+              date: entryDate,
               description: `Receipt ${receiptData.receiptNumber} posted to journal`,
               reference: journalRef,
               type: accountWithBank?.hasBankAccount ? 'BANK' : 'RECEIPT_POSTING',
@@ -1673,12 +1692,15 @@ export class BullmqProcessor extends WorkerHost {
       await this.prisma.$transaction(async (tx) => {
         const journalRef = generateJournalReference('BILL');
         const postedAt = new Date();
+        // The ledger date is the day the transaction happened (the document's own date), so monthly
+        // reports fall in the right month; postedAt only records when it was posted in the software.
+        const entryDate = await this.transactionDate(tx, 'bills', billId, 'billDate', postedAt);
 
         // Create journal
         await tx.journal.create({
           data: {
             description: `Bill ${billData.billNumber} posted`,
-            date: postedAt,
+            date: entryDate,
             reference: journalRef,
             entityId: billData.entityId,
             groupId: billData.groupId,
@@ -1714,7 +1736,7 @@ export class BullmqProcessor extends WorkerHost {
           journalLines.map((line, index) => {
             const accountWithBank = accountMeta[index];
             const txData: any = {
-              date: postedAt,
+              date: entryDate,
               description: `Bill ${billData.billNumber} posted to journal`,
               reference: journalRef,
               type: accountWithBank?.hasBankAccount ? 'BANK' : 'BILL_POSTING',
@@ -1907,12 +1929,15 @@ export class BullmqProcessor extends WorkerHost {
       await this.prisma.$transaction(async (tx) => {
         const journalRef = generateJournalReference('EXP');
         const postedAt = new Date();
+        // The ledger date is the day the transaction happened (the document's own date), so monthly
+        // reports fall in the right month; postedAt only records when it was posted in the software.
+        const entryDate = await this.transactionDate(tx, 'expenses', expenseId, 'date', postedAt);
         // console.log('groupId', expenseData.groupId);
         // Create journal
         await tx.journal.create({
           data: {
             description: `Expense ${expenseData.reference} posted`,
-            date: postedAt,
+            date: entryDate,
             reference: journalRef,
             entityId: expenseData.entityId,
             groupId: expenseData.groupId,
@@ -1948,7 +1973,7 @@ export class BullmqProcessor extends WorkerHost {
           journalLines.map((line, index) => {
             const accountWithBank = accountMeta[index];
             const txData: any = {
-              date: postedAt,
+              date: entryDate,
               description: `Expense ${expenseData.reference} posted to journal`,
               reference: journalRef,
               type: accountWithBank?.hasBankAccount ? 'BANK' : 'EXPENSE_POSTING',
@@ -2124,12 +2149,15 @@ export class BullmqProcessor extends WorkerHost {
       await this.prisma.$transaction(async (tx) => {
         const journalRef = generateJournalReference('PMT');
         const postedAt = new Date();
+        // The ledger date is the day the transaction happened (the document's own date), so monthly
+        // reports fall in the right month; postedAt only records when it was posted in the software.
+        const entryDate = await this.transactionDate(tx, 'paymentMade', paymentMadeId, 'paymentDate', postedAt);
 
         // Create journal
         await tx.journal.create({
           data: {
             description: `Payment Made ${paymentData.reference} posted`,
-            date: postedAt,
+            date: entryDate,
             reference: journalRef,
             entityId: paymentData.entityId,
             groupId: paymentData.groupId,
@@ -2165,7 +2193,7 @@ export class BullmqProcessor extends WorkerHost {
           journalLines.map((line, index) => {
             const accountWithBank = accountMeta[index];
             const txData: any = {
-              date: postedAt,
+              date: entryDate,
               description: `Payment Made ${paymentData.reference} posted to journal`,
               reference: journalRef,
               type: accountWithBank?.hasBankAccount
