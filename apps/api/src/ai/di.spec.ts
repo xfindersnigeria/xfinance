@@ -2,6 +2,7 @@ jest.mock('jose', () => ({}));
 import { Test } from '@nestjs/testing';
 import { AiModule } from './ai.module';
 import { AssetModule } from '@/assets-inventory/asset/asset.module';
+import { JournalModule } from '@/accounts/journal/journal.module';
 import { PrismaService } from '@/prisma/prisma.service';
 import { CacheModule } from '@/cache/cache.module';
 
@@ -12,6 +13,7 @@ import { CacheModule } from '@/cache/cache.module';
   it.each([
     ['AiModule', AiModule],
     ['AssetModule', AssetModule],
+    ['JournalModule', JournalModule],
   ])('%s resolves every provider', async (_name, mod) => {
     const builder = Test.createTestingModule({ imports: [CacheModule, mod as any] })
       .overrideProvider(PrismaService)

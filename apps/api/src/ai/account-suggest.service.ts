@@ -94,7 +94,7 @@ export class AccountSuggestService {
       .sort((a, b) => b.n - a.n)
       .slice(0, 80);
     const prompt = [
-      `You choose the ${typeName === 'Expenses' ? 'expense' : 'income'} account for bank transactions.`,
+      `You choose the ${kind === 'expense' ? 'expense' : 'income'} account for bank transactions.`,
       'Each transaction is given only as a short "shape" (type words of its narration, no names or numbers).',
       'Choose from the chart of accounts below. Use the entity\'s past postings when a shape is similar.',
       'If you are not sure, give a low confidence (below 0.5) or null. Never invent an account id.',

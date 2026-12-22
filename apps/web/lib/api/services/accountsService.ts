@@ -628,3 +628,23 @@ export const getAccountTransactionsSummary = async (params?: {
     : "account-transactions/summary/stats";
   return apiClient(url, { method: "GET" });
 };
+
+/**
+ * Owner contributions / drawings from a bank statement: plain journals against an Equity account
+ * (not income or expense).
+ */
+export interface OwnerEntryPayload {
+  importId: string;
+  bankAccountId: string;
+  items: {
+    key: string;
+    date: string;
+    description: string;
+    amount: number;
+    kind: "contribution" | "drawing";
+    equityAccountId: string;
+  }[];
+}
+
+export const bulkImportOwnerEntries = async (payload: OwnerEntryPayload) =>
+  apiClient("journal/bulk-owner-entries", { method: "POST", body: JSON.stringify(payload) });

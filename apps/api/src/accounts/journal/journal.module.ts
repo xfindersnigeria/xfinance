@@ -1,6 +1,7 @@
 import { Module, forwardRef } from '@nestjs/common';
 import { JournalService } from './journal.service';
 import { JournalPostingService } from './journal-posting.service';
+import { OwnerEntriesService } from './owner-entries.service';
 import { JournalController } from './journal.controller';
 import { PrismaModule } from '@/prisma/prisma.module';
 import { BullmqModule } from '@/bullmq/bullmq.module';
@@ -16,7 +17,7 @@ import { EmailService } from '@/email/email.service';
 
 @Module({
   imports: [PrismaModule, forwardRef(() => BullmqModule)],
-  providers: [JournalService, JournalPostingService, AuthService, MenuService, SubscriptionService, CacheService, PubsubService, EmailService],
+  providers: [JournalService, JournalPostingService, OwnerEntriesService, AuthService, MenuService, SubscriptionService, CacheService, PubsubService, EmailService],
   controllers: [JournalController],
   exports: [JournalPostingService, JournalService],
 })

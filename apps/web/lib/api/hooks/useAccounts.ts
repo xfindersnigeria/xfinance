@@ -758,3 +758,19 @@ export const usePostJournal = (
     ...options,
   });
 };
+
+export const useBulkImportOwnerEntries = () => {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: accountsService.bulkImportOwnerEntries,
+    retry: false,
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["accounts"] });
+      queryClient.invalidateQueries({ queryKey: ["account-transactions"] });
+      queryClient.invalidateQueries({ queryKey: ["journals"] });
+    },
+    onError: (error) => {
+      toast.error(error instanceof Error ? error.message : "Owner entries import failed");
+    },
+  });
+};

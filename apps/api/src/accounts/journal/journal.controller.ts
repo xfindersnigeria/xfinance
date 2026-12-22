@@ -26,6 +26,7 @@ import {
 } from '@nestjs/swagger';
 import { Request } from 'express';
 import { JournalService } from './journal.service';
+import { OwnerEntriesService } from './owner-entries.service';
 import { CreateJournalDto, ReverseJournalDto, UpdateJournalDto } from './dto/journal.dto';
 import { Journal } from 'prisma/generated/client';
 import { getEffectiveEntityId, getEffectiveGroupId } from '@/auth/utils/context.util';
@@ -36,7 +37,10 @@ import { getEffectiveEntityId, getEffectiveGroupId } from '@/auth/utils/context.
 @ApiBearerAuth()
 @ApiCookieAuth()
 export class JournalController {
-  constructor(private journalsService: JournalService) {}
+  constructor(
+    private journalsService: JournalService,
+    private ownerEntries: OwnerEntriesService,
+  ) {}
 
   @Post()
   @ApiOperation({ summary: 'Create a new journal entry' })
@@ -46,6 +50,14 @@ export class JournalController {
     const groupId = getEffectiveGroupId(req) as string;
     const entityId = getEffectiveEntityId(req) as string;
     return this.journalsService.create({...createJournalDto, entityId, groupId});
+  }
+
+  @Post('bulk-owner-entries')
+  @ApiOperation({ summary: 'Post owner contributions / drawings from a bank statement as plain equity journals' })
+  async bulkOwnerEntries(@Req() req, @Body() body: any) {
+    const groupId = getEffectiveGroupId(req) as string;
+    const entityId = getEffectiveEntityId(req) as string;
+    return this.ownerEntries.bulkImport(body, entityId, groupId);
   }
 
   @Get()

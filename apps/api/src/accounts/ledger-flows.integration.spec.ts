@@ -98,6 +98,7 @@ d('ledger flows (integration)', () => {
     await mk('Assets', '14', 'Kobo Bank', '1010');
     await mk('Revenue', '41', 'Kobo Sales', '4010');
     await mk('Expenses', '51', 'Kobo Fees', '5010');
+    await mk('Equity', '31', 'Directors Equity', '3010');
   });
 
   afterAll(async () => {
@@ -509,6 +510,45 @@ d('ledger flows (integration)', () => {
       await prisma.accountTransaction.deleteMany({ where: { entityId, description: { contains: 'BRCT' } } });
       await prisma.receiptItem.deleteMany({ where: { receipt: { entityId } } });
       await prisma.receipt.deleteMany({ where: { entityId } });
+    });
+  });
+
+  describe('owner contributions and drawings', () => {
+    it('post as plain equity journals, once, and only against equity accounts', async () => {
+      const { OwnerEntriesService } = await import('@/accounts/journal/owner-entries.service');
+      const svc = new OwnerEntriesService(prisma, { invalidateEntityDashboardCache: async () => undefined } as any);
+      const body = {
+        importId: `own${sfx}`,
+        bankAccountId: acct['Kobo Bank'],
+        items: [
+          { key: '1', date: '2026-03-01', description: 'Director top-up', amount: 750.5, kind: 'contribution', equityAccountId: acct['Directors Equity'] },
+          { key: '2', date: '2026-03-02', description: 'Director withdrawal', amount: 200.25, kind: 'drawing', equityAccountId: acct['Directors Equity'] },
+          { key: '3', date: '2026-03-02', description: 'Wrong account', amount: 10, kind: 'drawing', equityAccountId: acct['Kobo Fees'] },
+          { key: '4', date: '2026-03-02', description: 'Wrong kind', amount: 10, kind: 'income', equityAccountId: acct['Directors Equity'] },
+        ],
+      } as any;
+      const bank0 = await bal(acct['Kobo Bank']);
+      const eq0 = await bal(acct['Directors Equity']);
+
+      const r: any = await svc.bulkImport(body, entityId, groupId);
+      expect(r.imported).toBe(2);
+      expect(r.failed.map((f: any) => f.row).sort()).toEqual(['3', '4']);
+      // contribution +750.50, drawing -200.25 on both the bank and the (credit-normal) equity account
+      expect(Math.abs((await bal(acct['Kobo Bank'])) - bank0 - 550.25)).toBeLessThan(0.005);
+      expect(Math.abs((await bal(acct['Directors Equity'])) - eq0 - 550.25)).toBeLessThan(0.005);
+
+      const js = await prisma.journal.findMany({ where: { entityId, id: { startsWith: `bown_own${sfx}` } } });
+      expect(js).toHaveLength(2);
+      for (const j of js) {
+        const ls = j.lines as any[];
+        expect(ls.reduce((t, l) => t + l.debit, 0)).toBe(ls.reduce((t, l) => t + l.credit, 0));
+      }
+
+      // a retry of the same import posts nothing more
+      const again: any = await svc.bulkImport(body, entityId, groupId);
+      expect(again.imported).toBe(0);
+      expect(again.alreadyImported).toBe(2);
+      expect(Math.abs((await bal(acct['Kobo Bank'])) - bank0 - 550.25)).toBeLessThan(0.005);
     });
   });
 });
