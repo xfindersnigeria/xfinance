@@ -70,6 +70,7 @@ export default function ExpenseActions({ expense }: ExpenseActionsProps) {
     };
 
     const isDraft = expense.status === "draft" || expense.status === "Draft";
+    const isReversed = String(expense.status).toLowerCase() === "reversed";
 
     return (
         <>
@@ -110,8 +111,8 @@ export default function ExpenseActions({ expense }: ExpenseActionsProps) {
                         </>
                     )}
 
-                    <DropdownMenuSeparator />
-                    <DropdownMenuItem
+                    {!isReversed && <DropdownMenuSeparator />}
+                    {!isReversed && <DropdownMenuItem
                         data-variant="destructive"
                         onSelect={(e) => {
                             e.preventDefault();
@@ -119,7 +120,7 @@ export default function ExpenseActions({ expense }: ExpenseActionsProps) {
                         }}
                     >
                         <Trash2 className="size-4 mr-2" /> Delete
-                    </DropdownMenuItem>
+                    </DropdownMenuItem>}
                 </DropdownMenuContent>
             </DropdownMenu>
 

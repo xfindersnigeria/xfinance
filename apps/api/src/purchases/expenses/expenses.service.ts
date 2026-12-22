@@ -325,6 +325,12 @@ export class ExpensesService {
           HttpStatus.FORBIDDEN,
         );
       }
+      if (expense.status === 'reversed') {
+        throw new HttpException(
+          'This expense was reversed and can no longer be changed. Create a new expense instead.',
+          HttpStatus.BAD_REQUEST,
+        );
+      }
 
 
       if (body.vendorId) {
@@ -460,6 +466,12 @@ export class ExpensesService {
         throw new HttpException(
           'You do not have permission to delete this expense',
           HttpStatus.FORBIDDEN,
+        );
+      }
+      if (expense.status === 'reversed') {
+        throw new HttpException(
+          'A reversed expense is kept for the audit trail and cannot be deleted.',
+          HttpStatus.BAD_REQUEST,
         );
       }
 

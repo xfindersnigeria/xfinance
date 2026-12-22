@@ -360,8 +360,7 @@ export class JournalService {
           { reference: original.reference },
         ],
       },
-      select: { relatedEntityType: true },
-      distinct: ['relatedEntityType'],
+      select: { relatedEntityType: true, relatedEntityId: true },
     });
     if (posted.length === 0) {
       throw new BadRequestException(
@@ -427,6 +426,24 @@ export class JournalService {
         where: { journalId: id, entityId },
         data: { journalId: null, postedAt: null },
       });
+      // The source record stays for the audit trail but stops counting: an expense is
+      // marked Reversed, an income receipt Void
+      const sourceIds = (type: string) =>
+        [...new Set(posted.filter((p) => p.relatedEntityType === type).map((p) => p.relatedEntityId as string))].filter(Boolean);
+      const expenseIds = sourceIds('Expense');
+      if (expenseIds.length) {
+        await tx.expenses.updateMany({
+          where: { id: { in: expenseIds }, entityId },
+          data: { status: 'reversed', reversedAt: new Date(), reversalReason: reason ?? null },
+        });
+      }
+      const receiptIds = sourceIds('Receipt');
+      if (receiptIds.length) {
+        await tx.receipt.updateMany({
+          where: { id: { in: receiptIds }, entityId },
+          data: { status: 'Void' },
+        });
+      }
       return tx.journal.create({
         data: {
           description: `Reversal of ${original.reference}${reason ? ` — ${reason}` : ''}`,

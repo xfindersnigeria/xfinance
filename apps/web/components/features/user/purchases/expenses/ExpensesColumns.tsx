@@ -81,6 +81,7 @@ export const expensesColumns: ExpenseColumn[] = [
       let badgeClass = "";
       let text = status;
       if (status === "Approved") badgeClass = "bg-green-100 text-green-700";
+      else if (status === "Reversed") badgeClass = "bg-orange-100 text-orange-700";
       else if (status === "Pending")
         badgeClass = "bg-yellow-100 text-yellow-700";
       else badgeClass = "bg-gray-100 text-gray-700";

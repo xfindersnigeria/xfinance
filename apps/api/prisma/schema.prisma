@@ -418,6 +418,8 @@ model Expenses {
   postingStatus    JournalPostingStatus @default(Pending)
   journalReference String?
   postedAt         DateTime?
+  reversedAt       DateTime?
+  reversalReason   String?
   errorMessage     String?
   errorCode        String?
   tags             String[]             @default([])
@@ -1989,6 +1991,7 @@ enum ExpenseStatus {
   draft
   approved
   rejected
+  reversed
 }
 
 enum PaymentMethod {

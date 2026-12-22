@@ -562,6 +562,10 @@ d('ledger flows (integration)', () => {
       expect(reversal.reversalOfId).toBe(ej.id);
       await drain();
       expect((await prisma.journal.findUnique({ where: { id: ej.id } })).status).toBe('Reversed');
+      const reversedExp = await prisma.expenses.findUnique({ where: { id: expenseJob.data.expenseId } });
+      expect(reversedExp.status).toBe('reversed');
+      expect(reversedExp.reversalReason).toBe('wrong account');
+      await expect(expenses.deleteExpense(expenseJob.data.expenseId, entityId)).rejects.toThrow(/reversed/);
 
       await prisma.accountTransaction.deleteMany({ where: { entityId, relatedEntityId: { in: [expenseJob.data.expenseId, receiptJob.data.receiptId, reversal.id] } } });
       await prisma.receiptItem.deleteMany({ where: { receipt: { entityId } } });

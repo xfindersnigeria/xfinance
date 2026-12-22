@@ -11,7 +11,7 @@ interface ExpenseViewModalProps {
 function StatusBadge({ status }: { status: string }) {
   const s = status?.toLowerCase();
   const variant =
-    s === "approved" ? "default" : s === "rejected" ? "destructive" : "secondary";
+    s === "approved" ? "default" : s === "rejected" || s === "reversed" ? "destructive" : "secondary";
   return (
     <Badge variant={variant} className="capitalize">
       {status}
