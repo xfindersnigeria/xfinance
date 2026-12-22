@@ -1,6 +1,8 @@
 import { Module } from '@nestjs/common';
 import { AiController } from './ai.controller';
 import { AiService } from './ai.service';
+import { AccountSuggestService } from './account-suggest.service';
+import { MatchSuggestService } from './match-suggest.service';
 import { AuthService } from '@/auth/auth.service';
 import { PrismaModule } from '@/prisma/prisma.module';
 import { BullmqModule } from '@/bullmq/bullmq.module';
@@ -13,6 +15,6 @@ import { EmailService } from '@/email/email.service';
 @Module({
   imports: [PrismaModule, BullmqModule],
   controllers: [AiController],
-  providers: [AiService, AuthService, MenuService, SubscriptionService, CacheService, PubsubService, EmailService],
+  providers: [AiService, AccountSuggestService, MatchSuggestService, AuthService, MenuService, SubscriptionService, CacheService, PubsubService, EmailService],
 })
 export class AiModule {}

@@ -1,4 +1,5 @@
 import { createId } from '@paralleldrive/cuid2';
+import { round2 } from '@/lib/money.util';
 import { BulkRowError, importRowId, parseImportDate, rowKeyOf } from '../../lib/bulk-import.util';
 import { ExpenseStatus } from './../../../prisma/generated/enums';
 import { Injectable, HttpException, HttpStatus, Logger } from '@nestjs/common';
@@ -741,7 +742,7 @@ export class ExpensesService {
         seen.add(rowKey);
         const date = parseImportDate(item.date);
         if (!date) return fail(`Invalid date "${item.date ?? ''}" — use YYYY-MM-DD`);
-        const amount = Math.round(Number(item.amount));
+        const amount = round2(Number(item.amount));
         if (!Number.isFinite(amount) || amount <= 0) return fail('Amount must be greater than zero');
         if (!item.description || !String(item.description).trim()) return fail('Description is required');
         if (!validAccountIds.has(item.expenseAccountId)) {

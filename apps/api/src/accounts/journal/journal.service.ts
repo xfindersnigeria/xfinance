@@ -48,7 +48,7 @@ export class JournalService {
       }
 
       // Resolve and validate all accounts
-      const accountIds = dto.lines.map((line) => line.accountId);
+      const accountIds = [...new Set<string>(dto.lines.map((line) => line.accountId))];
       const accounts = await this.prisma.account.findMany({
         where: {
           id: { in: accountIds },
@@ -147,7 +147,7 @@ export class JournalService {
       const lines = journal.lines as any[];
 
       // Resolve and validate all accounts
-      const accountIds = lines.map((line) => line.accountId);
+      const accountIds = [...new Set<string>(lines.map((line) => line.accountId))];
       const accounts = await this.prisma.account.findMany({
         where: {
           id: { in: accountIds },

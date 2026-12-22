@@ -121,6 +121,7 @@ export default function AssetCategoriesTable({
               <th className={cn(headCell, "text-right")}>Depr. in Year</th>
               <th className={cn(headCell, "text-right")}>Opening Accum</th>
               <th className={cn(headCell, "text-right")}>Total Accum</th>
+              <th className={cn(headCell, "text-right")}>Book Value</th>
               <th className={headCell}>
                 <span className="sr-only">Actions</span>
               </th>
@@ -130,7 +131,7 @@ export default function AssetCategoriesTable({
             {isLoading &&
               Array.from({ length: 4 }).map((_, i) => (
                 <tr key={i} className="border-t">
-                  <td colSpan={10} className="px-4 py-2">
+                  <td colSpan={11} className="px-4 py-2">
                     <Skeleton className="h-5 w-full" />
                   </td>
                 </tr>
@@ -138,7 +139,7 @@ export default function AssetCategoriesTable({
 
             {!isLoading && rows.length === 0 && (
               <tr className="border-t">
-                <td colSpan={10} className="text-center py-8 text-gray-400">
+                <td colSpan={11} className="text-center py-8 text-gray-400">
                   {search ? "No categories match your search." : "No asset categories yet."}
                 </td>
               </tr>
@@ -181,6 +182,7 @@ export default function AssetCategoriesTable({
                     {amount(r.openingAccumulated)}
                   </td>
                   <td className={cn(numCell, "font-semibold text-gray-900")}>{amount(r.totalAccumulated)}</td>
+                  <td className={cn(numCell, "font-semibold text-gray-900")}>{amount(r.totalCost - r.totalAccumulated)}</td>
                   <td className="px-2 py-2">
                     {category && <AssetCategoryActions category={category} />}
                   </td>
@@ -200,6 +202,7 @@ export default function AssetCategoriesTable({
                   {amount(totals.openingAccumulated)}
                 </td>
                 <td className={cn(numCell, "text-gray-900")}>{amount(totals.totalAccumulated)}</td>
+                <td className={cn(numCell, "text-gray-900")}>{amount(totals.totalCost - totals.totalAccumulated)}</td>
                 <td />
               </tr>
             )}

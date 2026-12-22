@@ -95,6 +95,9 @@ d('ledger flows (integration)', () => {
     await mk('Assets', '12', 'Vehicles', '1230-01');
     await mk('Assets', '13', 'Accumulated Depreciation', '1250-01');
     await mk('Expenses', '5', 'Depreciation Expense', '5260-01');
+    await mk('Assets', '14', 'Kobo Bank', '1010');
+    await mk('Revenue', '41', 'Kobo Sales', '4010');
+    await mk('Expenses', '51', 'Kobo Fees', '5010');
   });
 
   afterAll(async () => {
@@ -410,6 +413,102 @@ d('ledger flows (integration)', () => {
       );
       expect(r.imported).toBe(0);
       expect(r.failed[0].message).toMatch(/no asset account/);
+    });
+  });
+
+  describe('amounts with kobo', () => {
+    it('posts decimal amounts exactly and keeps the running balance to the kobo', async () => {
+      for (const amt of [53.75, 53.75, 0.1, 0.2]) {
+        await journals.create({
+          description: 'Kobo', date: '2026-02-01', entityId, groupId,
+          lines: [
+            { accountId: acct['Kobo Bank'], description: 'in', debit: amt, credit: 0 },
+            { accountId: acct['Kobo Sales'], description: 'in', debit: 0, credit: amt },
+          ],
+        });
+      }
+      await drain();
+      expect(Math.abs((await bal(acct['Kobo Bank'])) - 107.8)).toBeLessThan(0.005);
+      const last = await prisma.accountTransaction.findFirst({
+        where: { accountId: acct['Kobo Bank'] }, orderBy: [{ createdAt: 'desc' }],
+      });
+      expect(Math.abs(last.runningBalance - 107.8)).toBeLessThan(0.005);
+    });
+
+    it('accepts a journal whose lines only balance after floating-point error (0.1 + 0.2 = 0.3)', async () => {
+      await journals.create({
+        description: 'Split', date: '2026-02-02', entityId, groupId,
+        lines: [
+          { accountId: acct['Kobo Bank'], description: 'a', debit: 0.1, credit: 0 },
+          { accountId: acct['Kobo Bank'], description: 'b', debit: 0.2, credit: 0 },
+          { accountId: acct['Kobo Sales'], description: 'c', debit: 0, credit: 0.3 },
+        ],
+      });
+      await drain();
+    });
+
+    it('still rejects a journal that is out by one kobo', async () => {
+      await expect(
+        journals.create({
+          description: 'Off', date: '2026-02-03', entityId, groupId,
+          lines: [
+            { accountId: acct['Kobo Bank'], description: 'a', debit: 100.01, credit: 0 },
+            { accountId: acct['Kobo Sales'], description: 'b', debit: 0, credit: 100 },
+          ],
+        }),
+      ).rejects.toBeInstanceOf(BadRequestException);
+    });
+
+    it('bulk import keeps kobo on expenses and receipts', async () => {
+      const { ExpensesService } = await import('@/purchases/expenses/expenses.service');
+      const { ReceiptService } = await import('@/sales/receipt/receipt.service');
+      const bullmq = { addJob: async () => undefined, addBulkJobs: async () => undefined } as any;
+      const cache = { invalidateEntityDashboardCache: async () => undefined } as any;
+      const expenses = new ExpensesService(prisma, {} as any, bullmq, cache);
+      const receipts = new ReceiptService(prisma, bullmq, cache, {} as any);
+
+      const e: any = await expenses.bulkImportExpenses(
+        { importId: `k${sfx}`, paymentAccountId: acct['Kobo Bank'], items: [
+          { key: '1', date: '2026-02-05', description: 'NIP charge', amount: 53.75, expenseAccountId: acct['Kobo Fees'] },
+        ] } as any, entityId, groupId,
+      );
+      expect(e.failed).toHaveLength(0);
+      const exp = await prisma.expenses.findFirst({ where: { entityId, description: { contains: 'NIP charge' } } });
+      expect(exp.amount).toBe(53.75);
+
+      const r: any = await receipts.bulkImportReceipts(
+        { importId: `r${sfx}`, depositTo: acct['Kobo Bank'], items: [
+          { key: '1', date: '2026-02-06', description: 'Customer transfer', amount: 1200.5 },
+        ] } as any, entityId, groupId,
+      );
+      expect(r.failed).toHaveLength(0);
+      const rec = await prisma.receipt.findFirst({ where: { entityId, depositTo: acct['Kobo Bank'] }, orderBy: { createdAt: 'desc' } });
+      expect(rec.total).toBe(1200.5);
+      await prisma.receiptItem.deleteMany({ where: { receiptId: rec.id } });
+      await prisma.receipt.deleteMany({ where: { entityId } });
+      await prisma.expenses.deleteMany({ where: { entityId } });
+    });
+
+    it('credits the income account chosen for a receipt, and rejects a non-revenue one', async () => {
+      const { ReceiptService } = await import('@/sales/receipt/receipt.service');
+      const jobs: any[] = [];
+      const bullmq = { addJob: async () => undefined, addBulkJobs: async (j: any[]) => void jobs.push(...j) } as any;
+      const cache = { invalidateEntityDashboardCache: async () => undefined } as any;
+      const receipts = new ReceiptService(prisma, bullmq, cache, {} as any);
+      const r: any = await receipts.bulkImportReceipts(
+        { importId: `inc${sfx}`, depositTo: acct['Kobo Bank'], items: [
+          { key: '1', date: '2026-02-07', description: 'Consulting', amount: 500.25, incomeAccountId: acct['Kobo Sales'] },
+          { key: '2', date: '2026-02-07', description: 'Bad account', amount: 10, incomeAccountId: acct['Kobo Fees'] },
+        ] } as any, entityId, groupId,
+      );
+      expect(r.imported).toBe(1);
+      expect(r.failed).toEqual([{ row: '2', message: expect.stringContaining('not a revenue account') }]);
+      const before = await bal(acct['Kobo Sales']);
+      await processor.handleReceiptJournalPosting({ id: 'inc', data: jobs[0].data });
+      expect(Math.abs((await bal(acct['Kobo Sales'])) - before - 500.25)).toBeLessThan(0.005);
+      await prisma.accountTransaction.deleteMany({ where: { entityId, description: { contains: 'BRCT' } } });
+      await prisma.receiptItem.deleteMany({ where: { receipt: { entityId } } });
+      await prisma.receipt.deleteMany({ where: { entityId } });
     });
   });
 });

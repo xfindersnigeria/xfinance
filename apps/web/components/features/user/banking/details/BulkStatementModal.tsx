@@ -5,9 +5,18 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/u
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { Upload, CheckCircle2, AlertTriangle } from "lucide-react";
+import { SearchableCombobox } from "@/components/ui/searchable-combobox";
+import { Upload, CheckCircle2, AlertTriangle, Save } from "lucide-react";
 import { toast } from "sonner";
-import { fileToRawGrid, isPdf, loadTable, readStatement } from "@/lib/import/aiImport";
+import {
+  CONFIDENT,
+  fileToRawGrid,
+  isPdf,
+  loadTable,
+  readStatement,
+  suggestAccounts,
+  type AccountSuggestion,
+} from "@/lib/import/aiImport";
 import { analyzeStatement, type StatementAnalysis, type StatementRow } from "@/lib/import/statementTable";
 import { useAiEnabled } from "@/lib/api/hooks/useAi";
 import { AiPdfNotice } from "@/components/local/shared/AiPdfNotice";
@@ -16,12 +25,18 @@ import { useBulkImportExpenses } from "@/lib/api/hooks/usePurchases";
 import { useBulkImportReceipts } from "@/lib/api/hooks/useSales";
 import { fmtAmount, useEntityCurrencySymbol } from "@/lib/api/hooks/useCurrencyFormat";
 import { BulkResult, newImportId, rowProblem } from "@/lib/drafts/importRows";
+import { useDraft } from "@/lib/drafts/useDraft";
+import { DraftBanner } from "@/components/local/shared/DraftBanner";
 
 type Step = "upload" | "review" | "done";
 
 interface Line extends StatementRow {
   include: boolean;
-  expenseAccountId: string;
+  /** Expense account for money out, income account for money in */
+  accountId: string;
+  suggestion?: AccountSuggestion;
+  /** The account was filled in from a confident suggestion (shown as a badge until the user changes it) */
+  autoFilled?: boolean;
   error?: string;
 }
 
@@ -33,7 +48,8 @@ interface Props {
   accountLabel: string;
 }
 
-const hasKobo = (n: number) => Math.abs(n - Math.round(n)) > 0.001;
+const pct = (n: number) => `${Math.round(n * 100)}%`;
+const sourceLabel = (s: AccountSuggestion["source"]) => (s === "history" ? "From past postings" : "AI");
 
 export default function BulkStatementModal({ open, onOpenChange, accountId, accountLabel }: Props) {
   const inputRef = useRef<HTMLInputElement>(null);
@@ -43,17 +59,48 @@ export default function BulkStatementModal({ open, onOpenChange, accountId, acco
 
   const [step, setStep] = useState<Step>("upload");
   const [busy, setBusy] = useState(false);
+  const [suggesting, setSuggesting] = useState(false);
   const [analysis, setAnalysis] = useState<StatementAnalysis | null>(null);
   const [usedAi, setUsedAi] = useState(false);
   const [lines, setLines] = useState<Line[]>([]);
   const [importId, setImportId] = useState(() => newImportId());
   const [result, setResult] = useState<{ income: number; expense: number } | null>(null);
 
-  const { data: accountsData } = useAccounts({ type: "Expenses" });
-  const expenseAccounts: any[] = (accountsData?.data as any) || [];
+  const { data: expenseData } = useAccounts({ type: "Expenses" });
+  const { data: revenueData } = useAccounts({ type: "Revenue" });
+  const toOptions = (d: any) =>
+    ((d?.data as any[]) || []).map((a) => ({ value: a.id as string, label: `${a.code ? `${a.code} · ` : ""}${a.name}` }));
+  const expenseOptions = useMemo(() => toOptions(expenseData), [expenseData]);
+  const incomeOptions = useMemo(() => toOptions(revenueData), [revenueData]);
+  const labelOf = (id: string, kind: "in" | "out") =>
+    (kind === "out" ? expenseOptions : incomeOptions).find((o) => o.value === id)?.label ?? "";
 
   const importExpenses = useBulkImportExpenses();
   const importReceipts = useBulkImportReceipts();
+
+  // Work in progress is autosaved, so the review can be paused at any point (closing, refreshing,
+  // switching entity) and picked up later with every choice intact. Only a clean import clears it.
+  const draftValue = useMemo(
+    () => (step === "review" && analysis ? { analysis, lines, importId, usedAi } : null),
+    [step, analysis, lines, importId, usedAi],
+  );
+  const { saved: savedDraft, discard: discardDraft, dismissOffer, flush: flushDraft } = useDraft({
+    feature: "bank-statement-import",
+    scope: accountId,
+    enabled: open,
+    value: draftValue,
+  });
+
+  function resumeDraft() {
+    if (!savedDraft) return;
+    const d: any = savedDraft.data;
+    setAnalysis(d.analysis);
+    setLines(d.lines);
+    setImportId(d.importId);
+    setUsedAi(!!d.usedAi);
+    setStep("review");
+    dismissOffer();
+  }
 
   function reset() {
     setStep("upload");
@@ -64,9 +111,38 @@ export default function BulkStatementModal({ open, onOpenChange, accountId, acco
     setImportId(newImportId());
   }
 
-  function handleClose(next: boolean) {
+  async function handleClose(next: boolean) {
+    // Closing keeps the work: save the very latest state before the screen resets
+    if (!next) await flushDraft();
     if (!next) reset();
     onOpenChange(next);
+  }
+
+  async function startOver() {
+    await discardDraft();
+    reset();
+  }
+
+  /** Ask for account suggestions for these rows and fill in the confident ones */
+  async function suggestFor(target: Line[]) {
+    const items = target
+      .filter((l) => l.direction)
+      .map((l) => ({ key: l.key, description: l.description, kind: l.direction === "out" ? ("expense" as const) : ("income" as const) }));
+    if (!items.length) return;
+    setSuggesting(true);
+    try {
+      const found = await suggestAccounts(items);
+      setLines((prev) =>
+        prev.map((l) => {
+          const s = found[l.key];
+          if (!s || !s.accountId || l.accountId) return l;
+          const confident = s.confidence >= CONFIDENT;
+          return { ...l, suggestion: s, accountId: confident ? s.accountId : "", autoFilled: confident };
+        }),
+      );
+    } finally {
+      setSuggesting(false);
+    }
   }
 
   async function handleFile(file: File) {
@@ -77,6 +153,7 @@ export default function BulkStatementModal({ open, onOpenChange, accountId, acco
     setBusy(true);
     try {
       let a: StatementAnalysis | null;
+      let ai = false;
       if (isPdf(file)) {
         const t = await loadTable(file, "statement", { pdfAllowed: true });
         t.warnings.forEach((w) => toast.warning(w, { duration: 12000 }));
@@ -84,7 +161,7 @@ export default function BulkStatementModal({ open, onOpenChange, accountId, acco
       } else {
         const read = await readStatement(await fileToRawGrid(file), aiEnabled);
         a = read.analysis;
-        setUsedAi(read.usedAi);
+        ai = read.usedAi;
       }
       if (!a || !a.rows.length) {
         toast.error(
@@ -93,21 +170,22 @@ export default function BulkStatementModal({ open, onOpenChange, accountId, acco
         );
         return;
       }
+      const built: Line[] = a.rows.map((r) => {
+        const problem = rowProblem({ date: r.date, description: r.description, amount: r.amount });
+        return {
+          ...r,
+          // Rows the file did not make clear are left out until the reviewer decides
+          include: r.direction !== null && !problem,
+          accountId: "",
+          error: problem ?? undefined,
+        };
+      });
       setAnalysis(a);
-      setLines(
-        a.rows.map((r) => {
-          const problem = rowProblem({ date: r.date, description: r.description, amount: r.amount });
-          return {
-            ...r,
-            // Rows the file did not make clear are left out until the reviewer decides
-            include: r.direction !== null && !problem,
-            expenseAccountId: "",
-            error: problem ?? undefined,
-          };
-        }),
-      );
+      setUsedAi(ai);
+      setLines(built);
       setImportId(newImportId());
       setStep("review");
+      void suggestFor(built);
     } catch (e) {
       toast.error(e instanceof Error ? e.message : "Failed to read the file");
     } finally {
@@ -119,16 +197,27 @@ export default function BulkStatementModal({ open, onOpenChange, accountId, acco
   const patch = (key: string, p: Partial<Line>) =>
     setLines((prev) => prev.map((l) => (l.key === key ? { ...l, ...p } : l)));
 
+  function changeDirection(l: Line, dir: "in" | "out") {
+    if (dir === l.direction) return;
+    // The old account belonged to the other kind of transaction
+    const next: Line = { ...l, direction: dir, include: true, accountId: "", suggestion: undefined, autoFilled: false };
+    setLines((prev) => prev.map((x) => (x.key === l.key ? next : x)));
+    void suggestFor([next]);
+  }
+
   const chosen = lines.filter((l) => l.include && l.direction);
   const incomes = chosen.filter((l) => l.direction === "in");
   const expenses = chosen.filter((l) => l.direction === "out");
-  const missingAccount = expenses.filter((l) => !l.expenseAccountId).length;
-  const koboRows = chosen.filter((l) => hasKobo(l.amount)).length;
+  const needAccount = expenses.filter((l) => !l.accountId).length;
+  const toReview = chosen.filter((l) => !l.accountId && l.suggestion?.accountId).length;
   const sum = (ls: Line[]) => ls.reduce((s, l) => s + l.amount, 0);
-  const canImport = chosen.length > 0 && missingAccount === 0 && !chosen.some((l) => l.error);
+  const canImport = chosen.length > 0 && needAccount === 0 && !chosen.some((l) => l.error);
+  const left = lines.filter((l) => !l.include).length;
 
-  function setAccountForAll(id: string) {
-    setLines((prev) => prev.map((l) => (l.direction === "out" && !l.expenseAccountId ? { ...l, expenseAccountId: id } : l)));
+  function setAccountForAll(id: string, dir: "in" | "out") {
+    setLines((prev) =>
+      prev.map((l) => (l.direction === dir && !l.accountId ? { ...l, accountId: id, autoFilled: false } : l)),
+    );
   }
 
   async function handleImport() {
@@ -146,8 +235,9 @@ export default function BulkStatementModal({ open, onOpenChange, accountId, acco
             key: l.key,
             date: l.date,
             description: l.description,
-            amount: Math.round(l.amount),
+            amount: l.amount,
             reference: l.reference || undefined,
+            incomeAccountId: l.accountId || undefined,
           })),
         } as any);
         r.failed.forEach((f) => failures.set(f.row, f.message));
@@ -162,9 +252,9 @@ export default function BulkStatementModal({ open, onOpenChange, accountId, acco
             key: l.key,
             date: l.date,
             description: l.description,
-            amount: Math.round(l.amount),
+            amount: l.amount,
             reference: l.reference || undefined,
-            expenseAccountId: l.expenseAccountId,
+            expenseAccountId: l.accountId,
           })),
         } as any);
         r.failed.forEach((f) => failures.set(f.row, f.message));
@@ -172,24 +262,29 @@ export default function BulkStatementModal({ open, onOpenChange, accountId, acco
         expenseDone = r.imported + r.alreadyImported;
       }
     } catch {
-      // The hook shows the error. Anything already saved is skipped next time (same import id).
+      // The hook shows the error. Anything already saved is skipped next time (same import id),
+      // and the review stays as it is in the draft.
       if (done.size) setLines((prev) => prev.filter((l) => !done.has(l.key)));
       return;
     }
     const remaining = lines
       .filter((l) => !done.has(l.key))
       .map((l) => ({ ...l, error: failures.get(l.key) ?? l.error }));
+    setLines(remaining);
     if (!remaining.some((l) => l.include && l.direction)) {
+      await discardDraft();
       setResult({ income: incomeDone, expense: expenseDone });
-      setLines(remaining);
       setStep("done");
     } else {
-      setLines(remaining);
       toast.warning(`${incomeDone + expenseDone} imported - ${failures.size} row(s) need fixing`);
     }
   }
 
-  const left = useMemo(() => lines.filter((l) => !l.include).length, [lines]);
+  async function saveAndClose() {
+    await flushDraft();
+    toast.success("Saved. Open Import Statement later to carry on where you stopped.");
+    await handleClose(false);
+  }
 
   return (
     <Dialog open={open} onOpenChange={handleClose}>
@@ -199,11 +294,21 @@ export default function BulkStatementModal({ open, onOpenChange, accountId, acco
           <p className="text-sm text-gray-500">{accountLabel}</p>
         </DialogHeader>
 
+        {savedDraft && step === "upload" && (
+          <DraftBanner
+            savedAt={savedDraft.savedAt}
+            label="statement review"
+            onResume={resumeDraft}
+            onDiscard={discardDraft}
+          />
+        )}
+
         {step === "upload" && (
           <div className="space-y-3">
             <p className="text-sm text-gray-600">
               Upload the statement from your bank. Money in and out is taken from the Debit and Credit columns, and
-              nothing is saved until you have reviewed every row on the next screen.
+              nothing is saved until you have reviewed every row on the next screen. You can pause at any point and
+              carry on later.
             </p>
             <div
               className="border-2 border-dashed rounded-lg p-10 text-center cursor-pointer hover:bg-gray-50"
@@ -285,17 +390,32 @@ export default function BulkStatementModal({ open, onOpenChange, accountId, acco
               </div>
             )}
 
-            <div className="flex flex-wrap items-center gap-3 text-sm">
-              <span className="text-gray-600">Account for all money-out rows without one:</span>
-              <Select onValueChange={setAccountForAll}>
-                <SelectTrigger className="w-72"><SelectValue placeholder="Choose expense account" /></SelectTrigger>
-                <SelectContent>
-                  {expenseAccounts.map((a) => (
-                    <SelectItem key={a.id} value={a.id}>{a.code ? `${a.code} · ` : ""}{a.name}</SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
+            <div className="grid gap-3 md:grid-cols-2 text-sm">
+              <div className="space-y-1">
+                <p className="text-gray-600">Expense account for all money-out rows without one</p>
+                <SearchableCombobox
+                  options={expenseOptions}
+                  placeholder="Search expense accounts"
+                  searchPlaceholder="Type a code or name"
+                  onChange={(v) => v && setAccountForAll(v, "out")}
+                />
+              </div>
+              <div className="space-y-1">
+                <p className="text-gray-600">Income account for all money-in rows without one</p>
+                <SearchableCombobox
+                  options={incomeOptions}
+                  placeholder="Search income accounts"
+                  searchPlaceholder="Type a code or name"
+                  onChange={(v) => v && setAccountForAll(v, "in")}
+                />
+              </div>
             </div>
+
+            <p className="text-xs text-gray-500">
+              {suggesting
+                ? "Suggesting accounts from how similar transactions were posted before..."
+                : `Accounts at ${pct(CONFIDENT)} confidence or more are filled in for you. Lower ones are shown as suggestions for you to accept or change.`}
+            </p>
 
             <div className="overflow-x-auto rounded-lg border">
               <table className="w-full text-sm">
@@ -306,74 +426,84 @@ export default function BulkStatementModal({ open, onOpenChange, accountId, acco
                     <th className="p-2">Description</th>
                     <th className="p-2 text-right">Amount</th>
                     <th className="p-2">Type</th>
-                    <th className="p-2">Expense account</th>
+                    <th className="p-2 min-w-64">Account</th>
                   </tr>
                 </thead>
                 <tbody>
-                  {lines.map((l) => (
-                    <tr key={l.key} className={`border-t align-top ${l.include ? "" : "opacity-50"}`}>
-                      <td className="p-2">
-                        <Checkbox
-                          checked={l.include}
-                          disabled={!l.direction}
-                          onCheckedChange={(v) => patch(l.key, { include: v === true })}
-                        />
-                      </td>
-                      <td className="p-2 whitespace-nowrap">{l.date}</td>
-                      <td className="p-2 max-w-md">
-                        <p className="break-words">{l.description}</p>
-                        {[...l.flags, ...(l.error ? [l.error] : [])].map((f) => (
-                          <p key={f} className="text-xs text-amber-700">{f}</p>
-                        ))}
-                        {hasKobo(l.amount) && l.include && (
-                          <p className="text-xs text-amber-700">Has kobo - will be saved as {fmtAmount(Math.round(l.amount), sym)}</p>
-                        )}
-                      </td>
-                      <td className="p-2 text-right whitespace-nowrap">{fmtAmount(l.amount, sym)}</td>
-                      <td className="p-2">
-                        <Select
-                          value={l.direction ?? ""}
-                          onValueChange={(v) => patch(l.key, { direction: v as "in" | "out", include: true })}
-                        >
-                          <SelectTrigger className="w-28"><SelectValue placeholder="Choose" /></SelectTrigger>
-                          <SelectContent>
-                            <SelectItem value="in">Income</SelectItem>
-                            <SelectItem value="out">Expense</SelectItem>
-                          </SelectContent>
-                        </Select>
-                      </td>
-                      <td className="p-2">
-                        {l.direction === "out" && (
-                          <Select value={l.expenseAccountId} onValueChange={(v) => patch(l.key, { expenseAccountId: v })}>
-                            <SelectTrigger className="w-60"><SelectValue placeholder="Choose account" /></SelectTrigger>
+                  {lines.map((l) => {
+                    const sg = l.suggestion;
+                    const unaccepted = !l.accountId && sg?.accountId;
+                    return (
+                      <tr key={l.key} className={`border-t align-top ${l.include ? "" : "opacity-50"}`}>
+                        <td className="p-2">
+                          <Checkbox
+                            checked={l.include}
+                            disabled={!l.direction}
+                            onCheckedChange={(v) => patch(l.key, { include: v === true })}
+                          />
+                        </td>
+                        <td className="p-2 whitespace-nowrap">{l.date}</td>
+                        <td className="p-2 max-w-md">
+                          <p className="break-words">{l.description}</p>
+                          {[...l.flags, ...(l.error ? [l.error] : [])].map((f) => (
+                            <p key={f} className="text-xs text-amber-700">{f}</p>
+                          ))}
+                        </td>
+                        <td className="p-2 text-right whitespace-nowrap">{fmtAmount(l.amount, sym)}</td>
+                        <td className="p-2">
+                          <Select value={l.direction ?? ""} onValueChange={(v) => changeDirection(l, v as "in" | "out")}>
+                            <SelectTrigger className="w-28"><SelectValue placeholder="Choose" /></SelectTrigger>
                             <SelectContent>
-                              {expenseAccounts.map((a) => (
-                                <SelectItem key={a.id} value={a.id}>{a.code ? `${a.code} · ` : ""}{a.name}</SelectItem>
-                              ))}
+                              <SelectItem value="in">Income</SelectItem>
+                              <SelectItem value="out">Expense</SelectItem>
                             </SelectContent>
                           </Select>
-                        )}
-                      </td>
-                    </tr>
-                  ))}
+                        </td>
+                        <td className="p-2 space-y-1">
+                          {l.direction && (
+                            <SearchableCombobox
+                              options={l.direction === "out" ? expenseOptions : incomeOptions}
+                              value={l.accountId}
+                              placeholder={l.direction === "out" ? "Choose expense account" : "Default sales account"}
+                              searchPlaceholder="Type a code or name"
+                              onChange={(v) => patch(l.key, { accountId: v, autoFilled: false })}
+                            />
+                          )}
+                          {l.accountId && l.autoFilled && sg && (
+                            <p className="text-xs text-green-700">{sourceLabel(sg.source)} · {pct(sg.confidence)} sure</p>
+                          )}
+                          {unaccepted && sg && l.direction && (
+                            <p className="text-xs text-amber-700">
+                              Review: suggested {labelOf(sg.accountId as string, l.direction)} ({pct(sg.confidence)}) -{" "}
+                              <button
+                                type="button"
+                                className="underline font-medium"
+                                onClick={() => patch(l.key, { accountId: sg.accountId as string, autoFilled: false })}
+                              >
+                                use it
+                              </button>
+                            </p>
+                          )}
+                        </td>
+                      </tr>
+                    );
+                  })}
                 </tbody>
               </table>
             </div>
-
-            {koboRows > 0 && (
-              <p className="text-xs text-amber-700">
-                {koboRows} row(s) have kobo. Imports save whole naira, so the ledger will differ from the bank by the rounding.
-              </p>
-            )}
 
             <div className="flex flex-wrap items-center justify-between gap-3">
               <p className="text-sm text-gray-600">
                 {incomes.length} income ({fmtAmount(sum(incomes), sym)}) · {expenses.length} expense ({fmtAmount(sum(expenses), sym)})
                 {left > 0 ? ` · ${left} left out` : ""}
-                {missingAccount > 0 ? ` · ${missingAccount} expense row(s) need an account` : ""}
+                {needAccount > 0 ? ` · ${needAccount} expense row(s) need an account` : ""}
+                {toReview > 0 ? ` · ${toReview} suggestion(s) to review` : ""}
               </p>
               <div className="flex gap-2">
-                <Button variant="outline" onClick={reset}>Start over</Button>
+                <Button variant="outline" onClick={startOver}>Start over</Button>
+                <Button variant="outline" className="gap-2" onClick={saveAndClose}>
+                  <Save className="w-4 h-4" /> Save and continue later
+                </Button>
                 <Button
                   disabled={!canImport || importExpenses.isPending || importReceipts.isPending}
                   onClick={handleImport}

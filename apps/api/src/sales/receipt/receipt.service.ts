@@ -1,4 +1,5 @@
 import { createId } from '@paralleldrive/cuid2';
+import { round2 } from '@/lib/money.util';
 import { BulkRowError, importRowId, parseImportDate, rowKeyOf } from '../../lib/bulk-import.util';
 import { PrismaService } from '@/prisma/prisma.service';
 import { HttpException, HttpStatus, Injectable, Logger, BadRequestException } from '@nestjs/common';
@@ -499,6 +500,19 @@ export class ReceiptService {
       const valid: { id: string; rowKey: string; amount: number; receipt: any; item: any }[] = [];
       const seen = new Set<string>();
 
+      // Income accounts picked per row must be this entity's Revenue accounts
+      const wantedIncome = [...new Set(body.items.map((i) => i?.incomeAccountId).filter((x): x is string => !!x))];
+      const revenueIds = new Set(
+        wantedIncome.length
+          ? (
+              await this.prisma.account.findMany({
+                where: { id: { in: wantedIncome }, entityId, subCategory: { category: { type: { name: 'Revenue' } } } },
+                select: { id: true },
+              })
+            ).map((a) => a.id)
+          : [],
+      );
+
       body.items.forEach((item, index) => {
         const rowKey = rowKeyOf(item ?? {}, index);
         const fail = (message: string) => errors.push({ row: rowKey, message });
@@ -507,9 +521,12 @@ export class ReceiptService {
         seen.add(rowKey);
         const date = parseImportDate(item.date);
         if (!date) return fail(`Invalid date "${item.date ?? ''}" — use YYYY-MM-DD`);
-        const amount = Math.round(Number(item.amount));
+        const amount = round2(Number(item.amount));
         if (!Number.isFinite(amount) || amount <= 0) return fail('Amount must be greater than zero');
         if (!item.description || !String(item.description).trim()) return fail('Description is required');
+        if (item.incomeAccountId && !revenueIds.has(item.incomeAccountId)) {
+          return fail('Income account not found, or it is not a revenue account of this entity');
+        }
 
         const id = importRowId('brct', importId, rowKey);
         valid.push({
@@ -527,6 +544,7 @@ export class ReceiptService {
             total: amount,
             status: 'Completed' as any,
             customerName: item.customerName || undefined,
+            incomeAccountId: item.incomeAccountId || undefined,
             entityId,
             groupId,
           },
@@ -579,6 +597,7 @@ export class ReceiptService {
                 tax: 0,
                 total: v.amount,
                 depositTo: body.depositTo,
+                incomeAccountId: v.receipt.incomeAccountId ?? null,
                 items: [{ quantity: 1, rate: v.amount, total: v.amount }],
               },
             },

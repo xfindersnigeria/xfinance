@@ -38,6 +38,9 @@ export function useDraft<T>({
   const [saved, setSaved] = useState<{ data: T; savedAt: number } | null>(null);
   const [checked, setChecked] = useState(false);
   const suppress = useRef(false);
+  // Always the newest state, so a save on close / tab hide never writes a stale copy
+  const latest = useRef({ key, value, version });
+  latest.current = { key, value, version };
 
   // On open: look for an existing draft to offer.
   useEffect(() => {
@@ -62,6 +65,29 @@ export function useDraft<T>({
     return () => clearTimeout(t);
   }, [enabled, key, value, version, debounceMs]);
 
+  /** Save right now (don't wait for the debounce): call before closing a screen. */
+  const flush = useCallback(async () => {
+    const { key: k, value: v, version: ver } = latest.current;
+    if (!k || v === null || suppress.current) return;
+    await saveDraft(k, v, ver);
+  }, []);
+
+  // Closing the tab, switching away or leaving the screen must not lose the last few edits.
+  useEffect(() => {
+    if (!enabled) return;
+    const onHide = () => {
+      if (document.visibilityState === "hidden") void flush();
+    };
+    const onPageHide = () => void flush();
+    window.addEventListener("pagehide", onPageHide);
+    document.addEventListener("visibilitychange", onHide);
+    return () => {
+      window.removeEventListener("pagehide", onPageHide);
+      document.removeEventListener("visibilitychange", onHide);
+      void flush();
+    };
+  }, [enabled, flush]);
+
   const discard = useCallback(async () => {
     suppress.current = true;
     setSaved(null);
@@ -73,5 +99,5 @@ export function useDraft<T>({
   /** Hide the resume banner without deleting (user chose to resume). */
   const dismissOffer = useCallback(() => setSaved(null), []);
 
-  return { saved: checked ? saved : null, discard, dismissOffer };
+  return { saved: checked ? saved : null, discard, dismissOffer, flush };
 }

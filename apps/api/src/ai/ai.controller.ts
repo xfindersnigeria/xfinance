@@ -13,6 +13,8 @@ import { FileInterceptor } from '@nestjs/platform-express';
 import { AuthGuard } from '@/auth/guards/auth.guard';
 import { getEffectiveEntityId } from '@/auth/utils/context.util';
 import { AiService } from './ai.service';
+import { AccountSuggestService, SuggestItem } from './account-suggest.service';
+import { MatchSuggestService, MatchTx } from './match-suggest.service';
 import { isAiPurpose } from './ai-targets';
 
 const MAX_PDF_BYTES = 8 * 1024 * 1024;
@@ -21,7 +23,11 @@ const MAX_HEADERS = 100;
 @Controller('ai')
 @UseGuards(AuthGuard)
 export class AiController {
-  constructor(private readonly ai: AiService) {}
+  constructor(
+    private readonly ai: AiService,
+    private readonly suggestions: AccountSuggestService,
+    private readonly matcher: MatchSuggestService,
+  ) {}
 
   /** Whether AI-assisted import is available (the UI hides AI options when it is not) */
   @Get('status')
@@ -55,6 +61,50 @@ export class AiController {
       throw new BadRequestException('rows must be the first rows of the sheet');
     }
     return this.ai.statementLayout(req.user?.id as string, body.rows as unknown[][]);
+  }
+
+  /** Suggest the expense / income account for each statement row, with a confidence score */
+  @Post('suggest-accounts')
+  async suggestAccounts(@Body() body: { items?: unknown }, @Req() req: any) {
+    const entityId = getEffectiveEntityId(req);
+    if (!entityId) throw new BadRequestException('Entity ID is required');
+    const items = body?.items;
+    if (!Array.isArray(items) || items.length === 0 || items.length > 300) {
+      throw new BadRequestException('items must be a list of 1 to 300 transactions');
+    }
+    const clean: SuggestItem[] = [];
+    for (const i of items as any[]) {
+      if (typeof i?.key !== 'string' || typeof i?.description !== 'string' || (i.kind !== 'expense' && i.kind !== 'income')) {
+        throw new BadRequestException('each item needs a key, a description and a kind (expense or income)');
+      }
+      clean.push({ key: i.key, description: i.description.slice(0, 300), kind: i.kind });
+    }
+    return { suggestions: await this.suggestions.suggest(req.user?.id as string, entityId, clean) };
+  }
+
+  /** Suggest statement <-> book matches among the lines the strict matcher left unmatched */
+  @Post('suggest-matches')
+  async suggestMatches(@Body() body: { statement?: unknown; book?: unknown }, @Req() req: any) {
+    if (!getEffectiveEntityId(req)) throw new BadRequestException('Entity ID is required');
+    const clean = (list: unknown): MatchTx[] => {
+      if (!Array.isArray(list) || list.length > 400) throw new BadRequestException('too many transactions');
+      return list.map((t: any) => {
+        if (typeof t?.id !== 'string' || typeof t?.date !== 'string' || typeof t?.amount !== 'number') {
+          throw new BadRequestException('each transaction needs an id, a date and an amount');
+        }
+        return {
+          id: t.id,
+          date: t.date,
+          description: String(t.description ?? '').slice(0, 300),
+          reference: String(t.reference ?? '').slice(0, 100),
+          amount: t.amount,
+        };
+      });
+    };
+    const statement = clean(body?.statement);
+    const book = clean(body?.book);
+    if (!statement.length || !book.length) return { matches: [] };
+    return { matches: await this.matcher.suggest(req.user?.id as string, statement, book) };
   }
 
   @Post('extract-table')

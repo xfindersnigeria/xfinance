@@ -224,6 +224,11 @@ export class BulkIncomeItemDto {
   @IsOptional()
   @IsString()
   customerName?: string;
+
+  @ApiPropertyOptional({ description: 'Revenue account to credit; defaults to the standard sales revenue account' })
+  @IsOptional()
+  @IsString()
+  incomeAccountId?: string;
 }
 
 export class BulkImportReceiptsDto {

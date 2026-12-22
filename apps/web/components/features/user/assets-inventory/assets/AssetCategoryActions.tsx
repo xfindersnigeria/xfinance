@@ -1,6 +1,7 @@
 "use client";
 
-import { Pencil, Trash2 } from "lucide-react";
+import { MoreVertical, Pencil, Trash2 } from "lucide-react";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Button } from "@/components/ui/button";
 import { CustomModal } from "@/components/local/custom/modal";
 import ConfirmationForm from "@/components/local/shared/ConfirmationForm";
@@ -21,27 +22,27 @@ export default function AssetCategoryActions({ category }: { category: AssetCate
 
   return (
     <>
-      <div className="flex items-center justify-end gap-1">
-        <Button
-          variant="ghost"
-          size="icon"
-          className="hover:bg-gray-100"
-          aria-label={`Edit ${category.name}`}
-          onClick={() => openModal(editKey)}
-        >
-          <Pencil className="w-4 h-4 text-gray-500" />
-        </Button>
-        <Button
-          variant="ghost"
-          size="icon"
-          className="hover:bg-red-50"
-          aria-label={`Delete ${category.name}`}
-          title={inUse ? `${category.assetCount} asset(s) use this category` : undefined}
-          disabled={inUse}
-          onClick={() => openModal(deleteKey)}
-        >
-          <Trash2 className="w-4 h-4 text-red-400" />
-        </Button>
+      <div className="flex items-center justify-end">
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <Button variant="ghost" size="icon" className="hover:bg-gray-100" aria-label={`Actions for ${category.name}`}>
+              <MoreVertical className="w-4 h-4 text-gray-500" />
+            </Button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end">
+            <DropdownMenuItem onClick={() => openModal(editKey)}>
+              <Pencil className="w-4 h-4 mr-2" /> Edit
+            </DropdownMenuItem>
+            <DropdownMenuItem
+              className="text-red-600 focus:text-red-600"
+              disabled={inUse}
+              title={inUse ? `${category.assetCount} asset(s) use this category` : undefined}
+              onClick={() => openModal(deleteKey)}
+            >
+              <Trash2 className="w-4 h-4 mr-2" /> Delete
+            </DropdownMenuItem>
+          </DropdownMenuContent>
+        </DropdownMenu>
       </div>
 
       <CustomModal

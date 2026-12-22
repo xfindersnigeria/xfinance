@@ -12,6 +12,8 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
+import { SearchableCombobox } from "@/components/ui/searchable-combobox";
+import { useAccounts } from "@/lib/api/hooks/useAccounts";
 import {
   Select,
   SelectContent,
@@ -28,7 +30,7 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import { useBulkImportReceipts } from "@/lib/api/hooks/useSales";
-import { useEntityCurrencySymbol } from "@/lib/api/hooks/useCurrencyFormat";
+import { fmtAmount, useEntityCurrencySymbol } from "@/lib/api/hooks/useCurrencyFormat";
 import { useDraft } from "@/lib/drafts/useDraft";
 import { BulkResult, newImportId, rowProblem } from "@/lib/drafts/importRows";
 import { DraftBanner } from "@/components/local/shared/DraftBanner";
@@ -165,13 +167,21 @@ export default function BulkIncomeModal({
 
   const bulkImport = useBulkImportReceipts();
 
+  // Optional: which income account the whole batch is credited to (default: the standard sales account)
+  const [incomeAccountId, setIncomeAccountId] = useState("");
+  const { data: revenueData } = useAccounts({ type: "Revenue" });
+  const incomeOptions = ((revenueData?.data as any[]) || []).map((a) => ({
+    value: a.id as string,
+    label: `${a.code ? `${a.code} · ` : ""}${a.name}`,
+  }));
+
   // ── Reset ────────────────────────────────────────────────────────────────
 
   // Work in progress is autosaved so a failed save, a closed modal or a
   // refresh never loses a long import. Only a clean save clears it.
   const draftValue = useMemo(
-    () => (step === "map" || step === "preview" ? { step, headers, sheetRows, mapping, rows, importId } : null),
-    [step, headers, sheetRows, mapping, rows, importId],
+    () => (step === "map" || step === "preview" ? { step, headers, sheetRows, mapping, rows, importId, incomeAccountId } : null),
+    [step, headers, sheetRows, mapping, rows, importId, incomeAccountId],
   );
   const { saved: savedDraft, discard: discardDraft, dismissOffer } = useDraft({
     feature: "bulk-income",
@@ -188,12 +198,14 @@ export default function BulkIncomeModal({
     setMapping(d.mapping);
     setRows(d.rows);
     setImportId(d.importId);
+    setIncomeAccountId(d.incomeAccountId ?? "");
     setStep(d.step);
     dismissOffer();
   }
 
   function reset() {
     setImportId(newImportId());
+    setIncomeAccountId("");
     setLimit(PAGE_SIZE);
     setStep("upload");
     setDragOver(false);
@@ -288,9 +300,10 @@ export default function BulkIncomeModal({
           key: String(r._rowIdx),
           date: r.date,
           description: r.description,
-          amount: Math.round(r.amount),
+          amount: Math.round(r.amount * 100) / 100,
           reference: r.reference || undefined,
           customerName: r.customerName || undefined,
+          incomeAccountId: incomeAccountId || undefined,
         })),
       } as any);
 
@@ -454,9 +467,21 @@ export default function BulkIncomeModal({
                 </div>
               )}
               <div className="text-xs text-gray-500 font-medium">
-                {sym}{Math.round(total).toLocaleString()}
+                {fmtAmount(total, sym)}
               </div>
               <button className="text-xs text-primary underline ml-auto" onClick={() => setStep("map")}>Edit mapping</button>
+            </div>
+
+            <div className="space-y-1">
+              <p className="text-xs text-gray-600">Income account for these receipts (optional - leave empty for the default sales account)</p>
+              <SearchableCombobox
+                value={incomeAccountId}
+                onChange={setIncomeAccountId}
+                options={incomeOptions}
+                placeholder="Default sales account"
+                searchPlaceholder="Search income accounts..."
+                triggerClassName="h-8 text-xs"
+              />
             </div>
 
             <div className="rounded-xl border overflow-hidden">
@@ -479,7 +504,7 @@ export default function BulkIncomeModal({
                       </div>
                       <span className="text-xs text-gray-600 truncate">{r.customerName || "—"}</span>
                       <span className={`text-xs font-semibold ${r.amount > 0 ? "text-green-600" : "text-gray-400"}`}>
-                        {sym}{Math.round(r.amount).toLocaleString()}
+                        {fmtAmount(r.amount, sym)}
                       </span>
                       <button onClick={() => deleteRow(i)} className="text-gray-400 hover:text-red-500 transition-colors">
                         <Trash2 className="w-3.5 h-3.5" />

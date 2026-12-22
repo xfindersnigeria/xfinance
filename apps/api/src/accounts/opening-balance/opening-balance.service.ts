@@ -17,6 +17,7 @@ import {
 } from './dto/opening-balance.dto';
 import { generateJournalReference } from '@/auth/utils/helper';
 import { CacheService } from '@/cache/cache.service';
+import { sameAmount } from '@/lib/money.util';
 
 interface AccountValidationResult {
   valid: boolean;
@@ -484,7 +485,7 @@ export class OpeningBalanceService {
     const totalDebits = lines.reduce((sum, line) => sum + line.debit, 0);
     const totalCredits = lines.reduce((sum, line) => sum + line.credit, 0);
 
-    if (totalDebits !== totalCredits) {
+    if (!sameAmount(totalDebits, totalCredits)) {
       throw new Error(
         `Opening balance journal unbalanced for account ${accountId}: Debits ${totalDebits} != Credits ${totalCredits}`,
       );

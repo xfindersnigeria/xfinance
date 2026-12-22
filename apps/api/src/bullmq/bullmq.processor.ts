@@ -20,6 +20,7 @@ import { generateJournalReference } from '@/auth/utils/helper';
 import { CacheService } from '@/cache/cache.service';
 import { splitNetRevenue } from '@/sales/sales-tax.util';
 import { PdfService } from '@/pdf/pdf.service';
+import { sameAmount } from '@/lib/money.util';
 
 @Processor('default')
 @Injectable()
@@ -802,7 +803,7 @@ export class BullmqProcessor extends WorkerHost {
         0,
       );
 
-      if (totalDebit !== totalCredit) {
+      if (!sameAmount(totalDebit, totalCredit)) {
         throw new BadRequestException(
           `Journal entry does not balance. Debit: ${totalDebit}, Credit: ${totalCredit}`,
         );
@@ -1159,6 +1160,8 @@ export class BullmqProcessor extends WorkerHost {
         tax: number;
         total: number;
         depositTo: string;
+        /** Revenue account picked for this receipt (bulk import); null = the standard sales accounts */
+        incomeAccountId?: string | null;
         items: Array<{
           itemId?: string | null;
           // POS / online-store lines sell from the product catalog
@@ -1304,6 +1307,20 @@ export class BullmqProcessor extends WorkerHost {
         );
       }
 
+      // A chosen income account takes all of the net revenue
+      let chosenIncome: { id: string } | null = null;
+      if (receiptData.incomeAccountId) {
+        chosenIncome = await this.prisma.account.findFirst({
+          where: { id: receiptData.incomeAccountId, entityId: receiptData.entityId },
+          select: { id: true },
+        });
+        if (!chosenIncome) {
+          throw new Error(`Income account not found for ID: ${receiptData.incomeAccountId}`);
+        }
+        serviceNetTotal += productNetTotal;
+        productNetTotal = 0;
+      }
+
       // Build journal lines
       const journalLines: Array<{
         accountId: string;
@@ -1327,10 +1344,11 @@ export class BullmqProcessor extends WorkerHost {
         });
       }
 
-      // Cr Service Revenue (if any services)
-      if (serviceNetTotal > 0 && serviceRevenueAccount) {
+      // Cr Service Revenue (if any services), or the income account chosen for the receipt
+      const serviceCredit = chosenIncome ?? serviceRevenueAccount;
+      if (serviceNetTotal > 0 && serviceCredit) {
         journalLines.push({
-          accountId: serviceRevenueAccount.id,
+          accountId: serviceCredit.id,
           debit: 0,
           credit: serviceNetTotal,
         });
@@ -1372,7 +1390,7 @@ export class BullmqProcessor extends WorkerHost {
         0,
       );
 
-      if (totalDebit !== totalCredit) {
+      if (!sameAmount(totalDebit, totalCredit)) {
         throw new Error(
           `Journal entry does not balance. Debit: ${totalDebit}, Credit: ${totalCredit}`,
         );
@@ -1639,7 +1657,7 @@ export class BullmqProcessor extends WorkerHost {
         0,
       );
 
-      if (totalDebit !== totalCredit) {
+      if (!sameAmount(totalDebit, totalCredit)) {
         const difference = totalDebit - totalCredit;
         const errorMsg = `Journal entry does not balance. Debit: ${totalDebit}, Credit: ${totalCredit}, Difference: ${difference}. 
         Subtotal: ${billData.subtotal}, Tax: ${billData.tax}, Discount: ${billData.discount} (not posted), Total: ${billData.total}`;
@@ -1874,7 +1892,7 @@ export class BullmqProcessor extends WorkerHost {
         0,
       );
 
-      if (totalDebit !== totalCredit) {
+      if (!sameAmount(totalDebit, totalCredit)) {
         const difference = totalDebit - totalCredit;
         const errorMsg = `Journal entry does not balance. Debit: ${totalDebit}, Credit: ${totalCredit}, Difference: ${difference}. Amount: ${expenseData.amount}, Tax: ${expenseData.tax}`;
         throw new Error(errorMsg);
@@ -2091,7 +2109,7 @@ export class BullmqProcessor extends WorkerHost {
         0,
       );
 
-      if (totalDebit !== totalCredit) {
+      if (!sameAmount(totalDebit, totalCredit)) {
         const difference = totalDebit - totalCredit;
         const errorMsg = `Journal entry does not balance. Debit: ${totalDebit}, Credit: ${totalCredit}, Difference: ${difference}. Amount: ${paymentData.amount}`;
         throw new Error(errorMsg);

@@ -30,7 +30,7 @@ import {
 import { toast } from "sonner";
 import { useAccounts } from "@/lib/api/hooks/useAccounts";
 import { useBulkImportExpenses } from "@/lib/api/hooks/usePurchases";
-import { useEntityCurrencySymbol } from "@/lib/api/hooks/useCurrencyFormat";
+import { fmtAmount, useEntityCurrencySymbol } from "@/lib/api/hooks/useCurrencyFormat";
 import { useDraft } from "@/lib/drafts/useDraft";
 import { BulkResult, newImportId, rowProblem } from "@/lib/drafts/importRows";
 import { DraftBanner } from "@/components/local/shared/DraftBanner";
@@ -316,7 +316,7 @@ export default function BulkExpenseModal({
           key: String(r._rowIdx),
           date: r.date,
           description: r.description,
-          amount: Math.round(r.amount),
+          amount: Math.round(r.amount * 100) / 100,
           reference: r.reference || undefined,
           payee: r.payee || undefined,
           expenseAccountId: r.expenseAccountId,
@@ -488,7 +488,7 @@ export default function BulkExpenseModal({
                 </div>
               )}
               <div className="text-xs text-gray-500 font-medium">
-                {sym}{Math.round(total).toLocaleString()}
+                {fmtAmount(total, sym)}
               </div>
               <button className="text-xs text-primary underline ml-auto" onClick={() => setStep("map")}>Edit mapping</button>
             </div>
@@ -531,7 +531,7 @@ export default function BulkExpenseModal({
                     </div>
                     <span className="text-xs text-gray-600 truncate">{r.payee || "—"}</span>
                     <span className={`text-xs font-semibold ${r.amount > 0 ? "text-red-600" : "text-gray-400"}`}>
-                      {sym}{Math.round(r.amount).toLocaleString()}
+                      {fmtAmount(r.amount, sym)}
                     </span>
                     <SearchableCombobox
                       value={r.expenseAccountId}

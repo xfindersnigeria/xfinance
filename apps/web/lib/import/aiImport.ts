@@ -191,3 +191,58 @@ export async function readStatement(
   }
   return { analysis: builtIn, usedAi: false };
 }
+
+export interface AccountSuggestion {
+  accountId: string | null;
+  /** 0..1 */
+  confidence: number;
+  source: "history" | "ai" | "none";
+}
+
+/** Suggestions at or above this are filled in for the user; below it the user is asked to review */
+export const CONFIDENT = 0.85;
+
+/**
+ * Suggest the expense / income account for each transaction from how this entity posted similar
+ * ones before, then AI. Returns {} on any failure: suggestions are a convenience, never a blocker.
+ */
+export async function suggestAccounts(
+  items: { key: string; description: string; kind: "expense" | "income" }[],
+): Promise<Record<string, AccountSuggestion>> {
+  const out: Record<string, AccountSuggestion> = {};
+  for (let i = 0; i < items.length; i += 300) {
+    try {
+      const res = await apiClient<{ suggestions: Record<string, AccountSuggestion> }>("ai/suggest-accounts", {
+        method: "POST",
+        body: JSON.stringify({ items: items.slice(i, i + 300) }),
+      });
+      Object.assign(out, res.suggestions ?? {});
+    } catch {
+      // keep what we have
+    }
+  }
+  return out;
+}
+
+export interface AiMatch {
+  statementId: string;
+  bookId: string;
+  confidence: number;
+  source: "ai" | "rule";
+}
+
+/**
+ * Ask which leftover statement lines correspond to which book entries. The server only allows
+ * pairs with the same direction and exactly the same amount, so the AI can only choose among
+ * those. Throws on failure (the caller tells the user).
+ */
+export async function suggestAiMatches(
+  statement: { id: string; date: string; description: string; reference?: string; amount: number }[],
+  book: { id: string; date: string; description: string; reference?: string; amount: number }[],
+): Promise<AiMatch[]> {
+  const res = await apiClient<{ matches: AiMatch[] }>("ai/suggest-matches", {
+    method: "POST",
+    body: JSON.stringify({ statement, book }),
+  });
+  return res.matches ?? [];
+}

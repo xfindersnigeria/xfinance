@@ -104,6 +104,13 @@ export class AiService {
     }
   }
 
+  /** Ask the model a JSON question (rate limited per user). The caller must send only masked data. */
+  async askJson(userId: string, prompt: string): Promise<unknown> {
+    if (!this.enabled) throw new ServiceUnavailableException('AI is not configured on this server');
+    this.throttle(userId);
+    return this.generate([{ text: prompt }]);
+  }
+
   /**
    * Match an uploaded table's columns to the fields an import needs. Only the
    * headers and a few masked sample rows are sent.

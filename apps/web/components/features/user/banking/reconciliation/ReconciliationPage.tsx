@@ -28,6 +28,9 @@ import {
 } from "@/lib/api/hooks/useBanking";
 import { useEntityCurrencySymbol } from "@/lib/api/hooks/useCurrencyFormat";
 import { suggestMatches } from "@/lib/banking/autoMatch";
+import { suggestAiMatches, type AiMatch } from "@/lib/import/aiImport";
+import { useAiEnabled } from "@/lib/api/hooks/useAi";
+import AiMatchDialog from "./AiMatchDialog";
 import { apiClient } from "@/lib/api/client";
 
 interface ReconciliationPageProps {
@@ -273,6 +276,38 @@ export default function ReconciliationPage({ bankAccountId, reconcileId }: Recon
     );
   }, [statementTxs, bookTxs]);
 
+  // ─── AI match: only what the strict matcher left over ──────────────────────
+  const aiEnabled = useAiEnabled();
+  const [aiMatches, setAiMatches] = useState<AiMatch[] | null>(null);
+  const [aiBusy, setAiBusy] = useState(false);
+
+  const runAiMatch = async () => {
+    const st = statementTxs.filter((t) => !t.matched);
+    const bk = bookTxs.filter((t) => !t.matched && !t.matchedStatementId);
+    if (!st.length || !bk.length) {
+      toast.info("Nothing left to match");
+      return;
+    }
+    setAiBusy(true);
+    try {
+      const found = await suggestAiMatches(st, bk);
+      if (!found.length) toast.info("No further matches found: a match needs the same amount in the same direction");
+      else setAiMatches(found);
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "AI matching is unavailable right now");
+    } finally {
+      setAiBusy(false);
+    }
+  };
+
+  const applyPairs = (pairs: { statementId: string; bookId: string }[]) => {
+    const byStatement = new Map(pairs.map((p) => [p.statementId, p.bookId]));
+    const byBook = new Map(pairs.map((p) => [p.bookId, p.statementId]));
+    setStatementTxs((prev) => prev.map((t) => (byStatement.has(t.id) ? { ...t, matched: true, matchedBookId: byStatement.get(t.id) } : t)));
+    setBookTxs((prev) => prev.map((t) => (byBook.has(t.id) ? { ...t, matched: true, matchedStatementId: byBook.get(t.id) } : t)));
+    toast.success(`Matched ${pairs.length} transaction${pairs.length !== 1 ? "s" : ""}. Untick any that are wrong; nothing is saved until you save or complete.`);
+  };
+
   // ─── Handlers ──────────────────────────────────────────────────────────────
   const handleSaveProgress = () => {
     if (!setup.statementEndingDate) {
@@ -325,6 +360,17 @@ export default function ReconciliationPage({ bankAccountId, reconcileId }: Recon
         readOnly={isCompleted}
       />
 
+      {aiMatches && (
+        <AiMatchDialog
+          open
+          onOpenChange={(o) => !o && setAiMatches(null)}
+          matches={aiMatches}
+          statement={statementTxs}
+          book={bookTxs}
+          onApply={applyPairs}
+        />
+      )}
+
       <ReconciliationSummaryCards summary={summary} sym={sym} />
 
       <ReconciliationStatusBanner difference={summary.difference} />
@@ -341,6 +387,18 @@ export default function ReconciliationPage({ bankAccountId, reconcileId }: Recon
             <Sparkles className="w-3.5 h-3.5" />
             Auto Match Transactions
           </Button>
+          {aiEnabled && (
+            <Button
+              variant="outline"
+              size="sm"
+              className="ml-2 gap-2 text-xs border-primary/30 text-primary hover:bg-primary/5"
+              onClick={runAiMatch}
+              disabled={aiBusy || !statementTxs.length || !bookTxs.length}
+            >
+              <Sparkles className="w-3.5 h-3.5" />
+              {aiBusy ? "Looking..." : "AI Match Leftovers"}
+            </Button>
+          )}
         </div>
       )}
 

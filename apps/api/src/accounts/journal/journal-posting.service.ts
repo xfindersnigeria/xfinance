@@ -1,4 +1,5 @@
 import { Injectable, NotFoundException, BadRequestException } from '@nestjs/common';
+import { sameAmount } from '@/lib/money.util';
 import { PrismaService } from '@/prisma/prisma.service';
 
 interface JournalLine {
@@ -387,7 +388,7 @@ export class JournalPostingService {
 
     // Validate journal balances
     const totalCredits = billData.total;
-    if (totalDebits !== totalCredits) {
+    if (!sameAmount(totalDebits, totalCredits)) {
       throw new Error(
         `Journal unbalanced: Debits (${totalDebits}) do not equal Credits (${totalCredits})`,
       );

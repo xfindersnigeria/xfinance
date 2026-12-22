@@ -411,7 +411,7 @@ model Expenses {
   paymentAccount   Account              @relation("PaymentAccount", fields: [paymentAccountId], references: [id], onDelete: Restrict)
   expenseAccountId String
   expenseAccount   Account              @relation("ExpenseAccount", fields: [expenseAccountId], references: [id], onDelete: Restrict)
-  amount           Int
+  amount           Float
   tax              String
   description      String?
   status           ExpenseStatus        @default(draft)
@@ -507,15 +507,16 @@ model Receipt {
   id               String               @id @default(cuid())
   date             DateTime
   entityId         String
+  incomeAccountId  String? // revenue account chosen for this receipt; null = the default sales accounts
   groupId          String // denormalized — extraction handle
   paymentMethod    PaymentMethod
   depositTo        String
-  subtotal         Int
-  tax              Int
+  subtotal         Float
+  tax              Float
   taxRate          Float                @default(0) // % applied to the receipt's taxable lines
   taxName          String?
   taxInclusive     Boolean              @default(false)
-  total            Int
+  total            Float
   status           ReceiptStatus        @default(Void)
   postingStatus    JournalPostingStatus @default(Pending)
   journalReference String?
@@ -544,10 +545,10 @@ model ReceiptItem {
   // POS / online-store lines sell from the product catalog (StoreItems)
   storeItemId String?
   storeItem   StoreItems? @relation(fields: [storeItemId], references: [id], onDelete: SetNull)
-  costPrice   Int? // unit cost at time of sale — drives the COGS posting
+  costPrice   Float? // unit cost at time of sale — drives the COGS posting
   quantity    Int
-  rate        Int
-  total       Int
+  rate        Float
+  total       Float
   receiptId   String
   receipt     Receipt     @relation(fields: [receiptId], references: [id], onDelete: Cascade)
   createdAt   DateTime    @default(now())
@@ -806,7 +807,7 @@ model Account {
   entityId            String
   groupId             String // denormalized — extraction handle
   subCategoryId       String
-  balance             Int                  @default(0)
+  balance             Float                  @default(0)
   linkedType          String?
   createdAt           DateTime             @default(now())
   updatedAt           DateTime             @default(now()) @updatedAt
@@ -1742,9 +1743,9 @@ model AccountTransaction {
   type                      AccountTransactionType
   status                    TransactionPostingStatus @default(Pending)
   accountId                 String
-  debitAmount               Int                      @default(0)
-  creditAmount              Int                      @default(0)
-  runningBalance            Int?
+  debitAmount               Float                      @default(0)
+  creditAmount              Float                      @default(0)
+  runningBalance            Float?
   payee                     String?
   method                    String?
   entityId                  String
