@@ -47,7 +47,7 @@ tr:last-child td { border-bottom: none; }
     <div class="meta-box"><div class="meta-label">Period</div><div class="meta-value">{{batch.period}}</div></div>
     <div class="meta-box"><div class="meta-label">Pay Date</div><div class="meta-value">{{formatDate batch.paymentDate}}</div></div>
     <div class="meta-box"><div class="meta-label">Total Employees</div><div class="meta-value">{{batch.totalEmployees}}</div></div>
-    <div class="meta-box"><div class="meta-label">Total Amount</div><div class="meta-value">₦{{batch.totalAmount}}</div></div>
+    <div class="meta-box"><div class="meta-label">Total Amount</div><div class="meta-value">{{batch.entity.currency}} {{formatCurrency batch.totalAmount}}</div></div>
     <div class="meta-box"><div class="meta-label">Payment Method</div><div class="meta-value">{{batch.paymentMethod}}</div></div>
     <div class="meta-box"><div class="meta-label">Created By</div><div class="meta-value">{{batch.createdBy.firstName}} {{batch.createdBy.lastName}}</div></div>
   </div>

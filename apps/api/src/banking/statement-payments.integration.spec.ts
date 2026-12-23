@@ -3,6 +3,7 @@
  * (a disposable database with migrations applied):
  *   TEST_DATABASE_URL=postgresql://postgres@localhost:55432/xf_test npx jest statement-payments --forceExit
  */
+export {};
 const TEST_DB = process.env.TEST_DATABASE_URL;
 const d = TEST_DB ? describe : describe.skip;
 

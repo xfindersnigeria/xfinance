@@ -5,6 +5,7 @@ import { useForm, Controller } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
 import { Button } from "@/components/ui/button";
+import { fmtAmount, useEntityCurrencySymbol } from "@/lib/api/hooks/useCurrencyFormat";
 import { Input } from "@/components/ui/input";
 import { NumberInput } from "@/components/ui/number-input";
 import { Textarea } from "@/components/ui/textarea";
@@ -50,10 +51,12 @@ export default function MakeBillPayment({
 }: MakeBillPaymentProps) {
     const { data: billsData, isLoading: billsLoading } = useBills();
     const createPayment = useCreateBillPayment();
+    const sym = useEntityCurrencySymbol();
 
     const bills = (billsData as any)?.bills || [];
     const selectedBill = bills.find((b: any) => b.id === billId);
-    const balanceDue = selectedBill ? (Number(selectedBill.balanceDue) ?? Number(selectedBill.total)) : 0;
+    // outstandingBalance = total - payments made (the list sends it; there is no balanceDue field)
+    const balanceDue = selectedBill ? Number(selectedBill.outstandingBalance ?? selectedBill.total) || 0 : 0;
 
     const form = useForm<PaymentFormType>({
         resolver: zodResolver(paymentSchema),
@@ -78,7 +81,7 @@ export default function MakeBillPayment({
 
     const onSubmit = async (values: PaymentFormType) => {
         if (values.amount > balanceDue + 0.01) { // Small buffer for floating point
-            toast.error(`Payment amount ($${values.amount}) exceeds balance due ($${balanceDue})`);
+            toast.error(`Payment amount (${fmtAmount(values.amount, sym)}) exceeds balance due (${fmtAmount(balanceDue, sym)})`);
             return;
         }
 
@@ -104,7 +107,7 @@ export default function MakeBillPayment({
                         <Info className="h-4 w-4 text-blue-600" />
                         <AlertDescription className="text-primary text-sm">
                             Making payment for <span className="font-bold">Bill #{selectedBill.billNumber}</span>.
-                            Outstanding balance: <span className="font-bold">${balanceDue.toLocaleString(undefined, { minimumFractionDigits: 2 })}</span>
+                            Outstanding balance: <span className="font-bold">{fmtAmount(Number(balanceDue) || 0, sym)}</span>
                         </AlertDescription>
                     </Alert>
                 )}

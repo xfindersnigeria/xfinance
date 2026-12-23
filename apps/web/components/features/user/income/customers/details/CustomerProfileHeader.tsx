@@ -8,11 +8,13 @@ import { CustomerProfile } from "./types";
 interface CustomerProfileHeaderProps {
     profile: CustomerProfile;
     onCreateInvoice: () => void;
+    onViewStatement?: () => void;
 }
 
 export default function CustomerProfileHeader({
     profile,
     onCreateInvoice,
+    onViewStatement,
 }: CustomerProfileHeaderProps) {
     // Mock initials for avatar if no image
     const initials = profile.name
@@ -55,9 +57,9 @@ export default function CustomerProfileHeader({
             </div>
 
             <div className="flex items-center gap-3">
-                <Button variant="outline" className="gap-2">
+                <Button variant="outline" className="gap-2" onClick={onViewStatement}>
                     <FileText className="w-4 h-4" />
-                    Export Statement
+                    View Statement
                 </Button>
                 <Button
                     className="gap-2 bg-indigo-600 hover:bg-indigo-700 text-white"

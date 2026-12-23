@@ -329,3 +329,26 @@ export const updateItem = async (
 export const deleteItem = async (id: string) => {
   return apiClient(`items/${id}`, { method: "DELETE" });
 };
+
+// Customer statement (invoices + payments in a date range, with running balance)
+export interface CustomerStatement {
+  customer: { id: string; name: string; email: string | null; companyName: string | null };
+  entity: { name: string; email: string | null; phone: string | null };
+  currency: string;
+  from: string;
+  to: string;
+  opening: number;
+  charges: number;
+  payments: number;
+  closing: number;
+  rows: { date: string; description: string; charge: number; payment: number; balance: number }[];
+  outstanding: { invoiceNumber: string; dueDate: string; balance: number }[];
+}
+
+export const getCustomerStatement = async (id: string, from: string, to: string): Promise<CustomerStatement> => {
+  const res: any = await apiClient(`sales/customers/${id}/statement?from=${from}&to=${to}`, { method: "GET" });
+  return (res?.data ?? res) as CustomerStatement;
+};
+
+export const downloadCustomerStatement = (id: string, from: string, to: string) =>
+  apiBlobClient(`/sales/customers/${id}/statement/pdf?from=${from}&to=${to}`, { method: "GET" });

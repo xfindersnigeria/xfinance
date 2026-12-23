@@ -1,5 +1,6 @@
 "use client";
 
+import Money from "@/components/local/shared/Money";
 import React, { useState } from "react";
 import { CustomTable } from "@/components/local/custom/custom-table";
 import StoreInventoryActions from "./StoreInventoryActions";
@@ -134,10 +135,7 @@ export default function StoreInventoryTable() {
       key: "totalValue",
       title: "Total Value",
       render: (value: any, row: any) => {
-        return new Intl.NumberFormat("en-NG", {
-          style: "currency",
-          currency: "NGN",
-        }).format(row.unitPrice * row.quantity);
+        return <Money value={row.unitPrice * row.quantity} />;
       },
     },
     {

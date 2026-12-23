@@ -1,5 +1,6 @@
 "use client";
 
+import { fmtAmount, useEntityCurrencySymbol } from "@/lib/api/hooks/useCurrencyFormat";
 import React, { useState } from "react";
 import { format } from "date-fns";
 import {
@@ -28,13 +29,10 @@ export default function CustomerTransactions({
     const [searchTerm, setSearchTerm] = useState("");
     const [debouncedSearchTerm] = useDebounce(searchTerm, 300);
 
+    const sym = useEntityCurrencySymbol();
     const formatCurrency = (amount?: number) => {
-        if (amount === undefined || amount === null) return "—";
-        return new Intl.NumberFormat("en-NG", {
-            style: "currency",
-            currency: "NGN",
-            minimumFractionDigits: 0,
-        }).format(amount);
+      if (amount === undefined || amount === null) return "—";
+      return fmtAmount(amount as number, sym);
     };
 
     const columns: Column<Transaction>[] = [

@@ -1,4 +1,5 @@
 "use client";
+import Money from "@/components/local/shared/Money";
 import { Badge } from "@/components/ui/badge";
 import { Column } from "@/components/local/custom/custom-table";
 import { Employee } from "./utils/types";
@@ -37,9 +38,7 @@ export const employeesColumns: Column<Employee>[] = [
     className: "text-xs",
     render: (value) => (
       <span className="font-normal text-gray-700">
-        {typeof value === "number"
-          ? new Intl.NumberFormat("en-NG", { style: "currency", currency: "NGN" }).format(value)
-          : value}
+        {typeof value === "number" ? <Money value={value} /> : value}
       </span>
     ),
   },

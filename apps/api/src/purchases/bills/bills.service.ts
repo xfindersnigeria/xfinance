@@ -292,7 +292,8 @@ export class BillsService {
             },
           },
           paymentsMade: {
-            select: { amount: true },
+            select: { id: true, amount: true, paymentDate: true, reference: true, paymentMethod: true, note: true },
+            orderBy: { paymentDate: 'asc' },
           },
         },
         orderBy: {
@@ -312,6 +313,7 @@ export class BillsService {
       const { paymentsMade: _, ...rest } = withBillParty(b) as any;
       return {
         ...rest,
+        payments: b.paymentsMade,
         billNumber: b.billNumber ?? undefined,
         poNumber: b.poNumber ?? undefined,
         notes: b.notes ?? undefined,

@@ -11,7 +11,7 @@ import {
     CustomerApiResponse,
     InvoiceApiResponse,
 } from "./types";
-import { useCustomer, useInvoices } from "@/lib/api/hooks/useSales";
+import { useCustomer, useInvoices, useCustomerStatement } from "@/lib/api/hooks/useSales";
 import { useParams, useRouter } from "next/navigation";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useModal } from "@/components/providers/ModalProvider";
@@ -19,6 +19,7 @@ import { MODAL } from "@/lib/data/modal-data";
 import { CustomModal } from "@/components/local/custom/modal";
 import InvoiceForm from "../../invoices/InvoiceForm";
 import { MODULES } from "@/lib/types/enums";
+import CustomerStatementDialog from "./CustomerStatementDialog";
 
 // Mock Data (Fallback)
 const mockProfile: CustomerProfile = {
@@ -45,6 +46,7 @@ export default function CustomerDetails() {
     const params = useParams();
     const customerId = params?.id ? params.id.toString() : "";
     const { openModal, isOpen, closeModal } = useModal();
+    const [statementOpen, setStatementOpen] = React.useState(false);
 
     const {
         data: fetchedCustomer,
@@ -59,6 +61,10 @@ export default function CustomerDetails() {
         customerId: customerId,
         limit: 100, // Fetch more since we are showing them all in the table for now, or implement pagination
     });
+
+    // All-time statement: the real figures for the stat cards (opening is 0 from the beginning)
+    const todayIso = new Date().toISOString().slice(0, 10);
+    const { data: allTime } = useCustomerStatement(customerId, "2000-01-01", todayIso);
 
     const customerData = fetchedCustomer as unknown as CustomerApiResponse | undefined;
 
@@ -97,20 +103,16 @@ export default function CustomerDetails() {
     }, [invoicesData]);
 
     // Derive Stats Data (Hybrid of real + mock where missing)
-    const stats: CustomerStats = useMemo(() => {
-        if (!customerData) return mockStats;
-
-        // Calculate total invoiced from available invoices
-        const calculatedTotalInvoiced = customerData.invoice?.reduce((sum, inv) => sum + (inv.total || 0), 0) || 0;
-
-        return {
-            currentBalance: mockStats.currentBalance, // Hardcoded as requested
-            totalInvoiced: calculatedTotalInvoiced > 0 ? calculatedTotalInvoiced : mockStats.totalInvoiced,
-            totalPaid: mockStats.totalPaid, // Hardcoded
-            lifetimeValue: mockStats.lifetimeValue, // Hardcoded
-            transactionsCount: (customerData.invoice?.length || 0), // Use real count
-        };
-    }, [customerData, transactions]);
+    const stats: CustomerStats = useMemo(
+        () => ({
+            currentBalance: allTime?.closing ?? 0,
+            totalInvoiced: allTime?.charges ?? 0,
+            totalPaid: allTime?.payments ?? 0,
+            lifetimeValue: allTime?.payments ?? 0,
+            transactionsCount: customerData?.invoice?.length || 0,
+        }),
+        [allTime, customerData],
+    );
 
 
     if (customerLoading) {
@@ -135,11 +137,19 @@ export default function CustomerDetails() {
             <CustomerProfileHeader
                 profile={profile}
                 onCreateInvoice={() => openModal(MODAL.INVOICE_CREATE)}
+                onViewStatement={() => setStatementOpen(true)}
             />
             <CustomerStatsCards stats={stats} />
             <CustomerTransactions
                 transactions={transactions}
                 loading={invoicesLoading}
+            />
+
+            <CustomerStatementDialog
+                open={statementOpen}
+                onOpenChange={setStatementOpen}
+                customerId={customerId}
+                customerName={profile.name}
             />
 
             <CustomModal

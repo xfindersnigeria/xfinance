@@ -5,6 +5,8 @@ import { billsColumns } from "./BillsColumns";
 import BillsHeader from "./BillsHeader";
 import { useBills } from "@/lib/api/hooks/usePurchases";
 import { useDebounce } from "use-debounce";
+import { useModal } from "@/components/providers/ModalProvider";
+import { MODAL } from "@/lib/data/modal-data";
 
 export default function Bills() {
   const [searchTerm, setSearchTerm] = useState("");
@@ -12,6 +14,7 @@ export default function Bills() {
   const [rowsPerPage, setRowsPerPage] = useState(10);
   // const [categoryFilter, setCategoryFilter] = useState("All Categories");
   const [debouncedSearchTerm] = useDebounce(searchTerm, 300);
+  const { openModal } = useModal();
 
   const { data, isLoading } = useBills({
     search: debouncedSearchTerm,
@@ -33,6 +36,7 @@ export default function Bills() {
         tableTitle="All Bills"
         columns={billsColumns as any}
         data={bills}
+        onRowClick={(row: any) => openModal(MODAL.BILL_VIEW + "-" + row.id)}
         pageSize={rowsPerPage}
         onSearchChange={setSearchTerm}
         statusOptions={[

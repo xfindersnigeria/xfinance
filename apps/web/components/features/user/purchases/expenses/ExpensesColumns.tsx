@@ -1,3 +1,4 @@
+import Money from "@/components/local/shared/Money";
 import { Badge } from "@/components/ui/badge";
 import ExpenseActions from "./ExpenseActions";
 
@@ -63,14 +64,7 @@ export const expensesColumns: ExpenseColumn[] = [
     key: "amount",
     title: "Amount",
     className: "text-xs",
-    render: (value: unknown) => (
-      <span className="text-xs font-semibold">
-        {new Intl.NumberFormat("en-US", {
-          style: "currency",
-          currency: "NGN",
-        }).format(Number(value))}
-      </span>
-    ),
+    render: (value: unknown) => <Money value={value} className="text-xs font-semibold" />,
   },
   {
     key: "status",

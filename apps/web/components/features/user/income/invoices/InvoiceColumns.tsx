@@ -1,3 +1,4 @@
+import Money from "@/components/local/shared/Money";
 import {
   Eye,
   DollarSign,
@@ -67,34 +68,19 @@ export const InvoiceColumns: Column<Invoice>[] = [
     key: "total",
     title: "Amount",
     className: "text-xs",
-    render: (value) => (
-      <span>
-        {new Intl.NumberFormat("en-US", {
-          style: "currency",
-          currency: "NGN",
-        }).format(value)}
-      </span>
-    ),
+    render: (value) => <Money value={value} />,
   },
   {
     key: "paidAmount",
     title: "Paid",
     className: "text-xs",
-    render: (value) => (
-      <span className="text-green-700">
-        {new Intl.NumberFormat("en-US", { style: "currency", currency: "NGN" }).format(Number(value) || 0)}
-      </span>
-    ),
+    render: (value) => <Money value={value} className="text-green-700" />,
   },
   {
     key: "outstandingBalance",
     title: "Balance",
     className: "text-xs",
-    render: (value) => (
-      <span className="font-medium">
-        {new Intl.NumberFormat("en-US", { style: "currency", currency: "NGN" }).format(Number(value) || 0)}
-      </span>
-    ),
+    render: (value) => <Money value={value} className="font-medium" />,
   },
   {
     key: "status",

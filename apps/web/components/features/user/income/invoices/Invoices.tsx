@@ -8,7 +8,7 @@ import { AccountsReceivableAgingChart } from "./AccountsReceivableAgingChart";
 import { MonthlyInvoiceRevenue } from "./MonthlyInvoiceRevenue";
 import { useInvoices, useInvoiceGraphs } from "@/lib/api/hooks/useSales";
 import { useDebounce } from "use-debounce";
-import { useSearchParams } from "next/navigation";
+import { useSearchParams, useRouter } from "next/navigation";
 
 export default function Invoices() {
   const [searchTerm, setSearchTerm] = useState("");
@@ -17,6 +17,7 @@ export default function Invoices() {
   const [statusFilter, setStatusFilter] = useState("All Statuses");
   const [debouncedSearchTerm] = useDebounce(searchTerm, 300);
   const searchParams = useSearchParams();
+  const router = useRouter();
   const customerId = searchParams.get("customerId") || undefined;
 
   const { data, isLoading } = useInvoices({
@@ -53,6 +54,7 @@ export default function Invoices() {
           searchComponent: true,
         }}
         loading={isLoading}
+        onRowClick={(row: any) => router.push(`/income/invoices/${String(row.invoiceNumber).toLowerCase()}`)}
       />
 
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4">

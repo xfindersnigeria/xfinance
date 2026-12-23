@@ -1,4 +1,4 @@
-import { HttpException, HttpStatus, Injectable, Logger } from '@nestjs/common';
+import { HttpException, HttpStatus, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { PrismaService } from '@/prisma/prisma.service';
 import { PdfService } from '@/pdf/pdf.service';
 import { EntityMailerService } from './entity-mailer.service';
@@ -448,20 +448,17 @@ export class DocumentEmailService {
     return { opening, charges, payments, closing, rows, outstanding };
   }
 
-  async sendStatement(
-    customer: { id: string; name: string; email: string },
+  /** The statement PDF (same one that is emailed), for any date range */
+  async renderStatementPdf(
+    customer: { id: string; name: string; email: string | null },
     ctx: EntityContext,
     periodStart: Date,
     periodEnd: Date,
-  ): Promise<boolean> {
-    const statement = await this.buildStatement(customer.id, ctx.entityId, periodStart, periodEnd);
-    if (!statement) return false;
-
-    const month = periodStart.toLocaleDateString('en-GB', { month: 'long' });
-    const year = String(periodStart.getFullYear());
+    statement: NonNullable<Awaited<ReturnType<DocumentEmailService['buildStatement']>>>,
+  ): Promise<Buffer> {
     const m = (n: number) => this.money(n, ctx.currency);
     let running = statement.opening;
-    const pdf = await this.pdfService.generate('statement', {
+    return this.pdfService.generate('statement', {
       entity: { name: ctx.name, logo: ctx.logoUrl ? { secureUrl: ctx.logoUrl } : null },
       primaryColor: ctx.primaryColor ?? '#4152B6',
       customer,
@@ -490,6 +487,38 @@ export class DocumentEmailService {
       })),
       generatedAt: new Date(),
     });
+  }
+
+  /**
+   * Statement for the on-screen view / download: any date range, and always an answer
+   * (a customer with no activity gets a zero statement instead of nothing).
+   */
+  async customerStatement(customerId: string, entityId: string, from: Date, to: Date) {
+    const customer = await this.prisma.customer.findFirst({
+      where: { id: customerId, entityId },
+      select: { id: true, name: true, email: true, companyName: true },
+    });
+    if (!customer) throw new NotFoundException('Customer not found');
+    const ctx = await this.entityContext(entityId);
+    const statement =
+      (await this.buildStatement(customerId, entityId, from, to)) ??
+      { opening: 0, charges: 0, payments: 0, closing: 0, rows: [], outstanding: [] };
+    return { customer, ctx, statement };
+  }
+
+  async sendStatement(
+    customer: { id: string; name: string; email: string },
+    ctx: EntityContext,
+    periodStart: Date,
+    periodEnd: Date,
+  ): Promise<boolean> {
+    const statement = await this.buildStatement(customer.id, ctx.entityId, periodStart, periodEnd);
+    if (!statement) return false;
+
+    const month = periodStart.toLocaleDateString('en-GB', { month: 'long' });
+    const year = String(periodStart.getFullYear());
+    const m = (n: number) => this.money(n, ctx.currency);
+    const pdf = await this.renderStatementPdf(customer, ctx, periodStart, periodEnd, statement);
 
     const outstandingText = statement.outstanding.length
       ? 'Outstanding invoices:\n' +

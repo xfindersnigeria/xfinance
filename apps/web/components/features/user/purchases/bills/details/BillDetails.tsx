@@ -8,6 +8,8 @@ import { DollarSign, Printer, Download, Share2 } from "lucide-react";
 import { useBill } from "@/lib/api/hooks/usePurchases";
 import { useModal } from "@/components/providers/ModalProvider";
 import { MODAL } from "@/lib/data/modal-data";
+import { fmtAmount, useEntityCurrencySymbol } from "@/lib/api/hooks/useCurrencyFormat";
+import { CheckCircle2 } from "lucide-react";
 
 interface BillDetailsProps {
   bill: any;
@@ -15,6 +17,20 @@ interface BillDetailsProps {
 
 export default function BillDetails({ bill }: BillDetailsProps) {
   const { openModal } = useModal();
+  const sym = useEntityCurrencySymbol();
+  const payments: any[] = bill.payments ?? bill.paymentsMade ?? [];
+  const paidAmount = Math.round(payments.reduce((s, p) => s + (Number(p.amount) || 0), 0) * 100) / 100;
+  const total = Number(bill.total) || 0;
+  const amountDue = Math.max(0, Math.round((total - paidAmount) * 100) / 100);
+  const timeline = [
+    { id: "created", title: `Bill created with status: ${bill.status}`, at: bill.createdAt ?? bill.billDate },
+    ...payments.map((p) => ({
+      id: p.id,
+      title: `Payment made - ${fmtAmount(Number(p.amount) || 0, sym)}`,
+      detail: [String(p.paymentMethod ?? "").replace(/_/g, " "), p.reference].filter(Boolean).join(" · "),
+      at: p.paymentDate,
+    })),
+  ].sort((a: any, b: any) => new Date(b.at ?? 0).getTime() - new Date(a.at ?? 0).getTime());
 
   const paymentKey = MODAL.BILL_PAYMENT + "-" + bill.id;
 
@@ -136,16 +152,10 @@ export default function BillDetails({ bill }: BillDetailsProps) {
                   {item.quantity}
                 </td>
                 <td className="px-4 py-3 text-right text-gray-600">
-                  $
-                  {(Number(item.rate) || 0).toLocaleString(undefined, {
-                    minimumFractionDigits: 2,
-                  })}
+                  {fmtAmount(Number(item.rate) || 0, sym)}
                 </td>
                 <td className="px-4 py-3 text-right font-medium text-gray-900">
-                  $
-                  {(Number(item.total) || 0).toLocaleString(undefined, {
-                    minimumFractionDigits: 2,
-                  })}
+                  {fmtAmount(Number(item.total) || 0, sym)}
                 </td>
               </tr>
             ))}
@@ -160,42 +170,49 @@ export default function BillDetails({ bill }: BillDetailsProps) {
           <div className="flex justify-between text-sm text-gray-600">
             <span>Subtotal:</span>
             <span>
-              $
-              {(Number(bill.total) - (Number(bill.tax) || 0)).toLocaleString(
-                undefined,
-                { minimumFractionDigits: 2 },
-              )}
+              {fmtAmount(Number(bill.total) - (Number(bill.tax) || 0), sym)}
             </span>
           </div>
           <div className="flex justify-between text-sm text-gray-600">
             <span>Tax:</span>
             <span>
-              $
-              {(Number(bill.tax) || 0).toLocaleString(undefined, {
-                minimumFractionDigits: 2,
-              })}
+              {fmtAmount(Number(bill.tax) || 0, sym)}
             </span>
           </div>
           <div className="flex justify-between text-lg font-bold text-gray-900 border-t pt-2 mt-2">
             <span>Total:</span>
             <span>
-              $
-              {(Number(bill.total) || 0).toLocaleString(undefined, {
-                minimumFractionDigits: 2,
-              })}
+              {fmtAmount(total, sym)}
             </span>
           </div>
+          {paidAmount > 0 && (
+            <div className="flex justify-between text-sm text-gray-600">
+              <span>Payments made:</span>
+              <span>-{fmtAmount(paidAmount, sym)}</span>
+            </div>
+          )}
           <div className="flex justify-between text-sm font-semibold text-blue-600">
             <span>Amount Due:</span>
-            <span>
-              $
-              {(Number(bill.balanceDue) ?? Number(bill.total)).toLocaleString(
-                undefined,
-                { minimumFractionDigits: 2 },
-              )}
-            </span>
+            <span>{fmtAmount(amountDue, sym)}</span>
           </div>
         </div>
+      </div>
+
+      {/* Activity timeline */}
+      <div className="bg-white rounded-xl border p-4">
+        <h4 className="text-sm font-semibold text-gray-900 mb-3">Activity Timeline</h4>
+        <ul className="space-y-3">
+          {timeline.map((e: any) => (
+            <li key={e.id} className="flex items-start gap-3">
+              <CheckCircle2 className="size-4 mt-0.5 text-gray-400 shrink-0" />
+              <div className="min-w-0">
+                <p className="text-sm font-medium text-gray-900">{e.title}</p>
+                {e.detail && <p className="text-xs text-gray-500">{e.detail}</p>}
+                <p className="text-xs text-gray-400">{e.at ? format(new Date(e.at), "PP") : ""}</p>
+              </div>
+            </li>
+          ))}
+        </ul>
       </div>
 
       {/* Actions */}

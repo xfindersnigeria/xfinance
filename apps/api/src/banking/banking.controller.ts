@@ -62,7 +62,7 @@ export class BankingController {
   async recordStatementPayments(@Body() dto: StatementPaymentsDto, @Req() req: any) {
     const entityId = getEffectiveEntityId(req) as string;
     const groupId = getEffectiveGroupId(req) as string;
-    const data = await this.statementPayments.record(dto, entityId, groupId);
+    const data = await this.statementPayments.record(dto, entityId, groupId, req.user?.id as string | undefined);
     return { data, message: 'Statement payments recorded', statusCode: 201 };
   }
 

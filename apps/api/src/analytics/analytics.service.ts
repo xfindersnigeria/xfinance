@@ -186,49 +186,38 @@ export class AnalyticsService {
       const bankBalanceChangePercent =
         previousBankBalance > 0 ? (bankBalanceChange / previousBankBalance) * 100 : 100;
 
-      // Current Liabilities (Unpaid Bills)
-      const unpaidBills = await this.prisma.bills.aggregate({
-        where: {
-          entityId,
-          status: { in: ['unpaid', 'partial'] },
-        },
-        _sum: { total: true },
-      });
+      // Current Liabilities = what is still owed on open bills (total minus payments made)
+      const r2 = (n: number) => Math.round((n + Number.EPSILON) * 100) / 100;
+      const [openBills, openInvoices] = await Promise.all([
+        this.prisma.bills.findMany({
+          where: { entityId, status: { in: ['unpaid', 'partial'] } },
+          select: { total: true, billDate: true, paymentsMade: { select: { amount: true, paymentDate: true } } },
+        }),
+        this.prisma.invoice.findMany({
+          where: { entityId, status: { in: ['Sent', 'Overdue', 'Partial'] } },
+          select: { total: true, invoiceDate: true, paymentReceived: { select: { amount: true, paidAt: true } } },
+        }),
+      ]);
+      const owed = (total: number, pays: { amount: number; at: Date | null }[], asOf?: Date) =>
+        Math.max(0, total - pays.filter((p) => !asOf || (p.at && p.at <= asOf)).reduce((s, p) => s + p.amount, 0));
 
-      const currentLiabilities = unpaidBills._sum.total || 0;
-
-      // Get all unpaid/partial bills as of previous period for consistent comparison
-      const previousUnpaidBills = await this.prisma.bills.aggregate({
-        where: {
-          entityId,
-          status: { in: ['unpaid', 'partial'] },
-        },
-        _sum: { total: true },
-      });
-
-      const previousLiabilities = previousUnpaidBills._sum.total || 0;
+      const currentLiabilities = r2(openBills.reduce((s, b) => s + owed(b.total, b.paymentsMade.map((p) => ({ amount: p.amount, at: p.paymentDate }))), 0));
+      const previousLiabilities = r2(
+        openBills
+          .filter((b) => !b.billDate || b.billDate <= previousMonthEnd)
+          .reduce((s, b) => s + owed(b.total, b.paymentsMade.map((p) => ({ amount: p.amount, at: p.paymentDate })), previousMonthEnd), 0),
+      );
       const liabilitiesChange = currentLiabilities - previousLiabilities;
       const liabilitiesChangePercent =
         previousLiabilities > 0 ? (liabilitiesChange / previousLiabilities) * 100 : 0;
 
-      // Outstanding Receivables (total unpaid invoice amounts)
-      const [currentOutstandingAgg, previousOutstandingAgg] = await Promise.all([
-        this.prisma.invoice.aggregate({
-          where: { entityId, status: { in: ['Sent', 'Overdue', 'Partial'] } },
-          _sum: { total: true },
-        }),
-        this.prisma.invoice.aggregate({
-          where: {
-            entityId,
-            status: { in: ['Sent', 'Overdue', 'Partial'] },
-            invoiceDate: { lte: previousMonthEnd },
-          },
-          _sum: { total: true },
-        }),
-      ]);
-
-      const currentReceivables = currentOutstandingAgg._sum.total || 0;
-      const previousReceivables = previousOutstandingAgg._sum.total || 0;
+      // Outstanding Receivables = what is still owed on open invoices (total minus payments received)
+      const currentReceivables = r2(openInvoices.reduce((s, i) => s + owed(i.total, i.paymentReceived.map((p) => ({ amount: p.amount, at: p.paidAt }))), 0));
+      const previousReceivables = r2(
+        openInvoices
+          .filter((i) => i.invoiceDate <= previousMonthEnd)
+          .reduce((s, i) => s + owed(i.total, i.paymentReceived.map((p) => ({ amount: p.amount, at: p.paidAt })), previousMonthEnd), 0),
+      );
       const receivablesChange = currentReceivables - previousReceivables;
       const receivablesChangePercent =
         previousReceivables > 0 ? (receivablesChange / previousReceivables) * 100 : currentReceivables > 0 ? 100 : 0;

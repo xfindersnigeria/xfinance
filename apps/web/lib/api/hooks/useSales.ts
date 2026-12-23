@@ -756,3 +756,11 @@ export const useDeleteItem = (
     ...options,
   });
 };
+export const useCustomerStatement = (id: string, from: string, to: string, enabled = true) => {
+  return useQuery({
+    queryKey: ["customers", "statement", id, from, to],
+    queryFn: () => salesService.getCustomerStatement(id, from, to),
+    enabled: enabled && !!id && !!from && !!to,
+    staleTime: 30 * 1000,
+  });
+};

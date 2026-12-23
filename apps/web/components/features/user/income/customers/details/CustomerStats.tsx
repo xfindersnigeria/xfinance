@@ -1,5 +1,6 @@
 "use client";
 
+import { fmtAmount, useEntityCurrencySymbol } from "@/lib/api/hooks/useCurrencyFormat";
 import React from "react";
 import { CreditCard, FileText, DollarSign, Wallet } from "lucide-react";
 import { Card, CardContent } from "@/components/ui/card";
@@ -10,12 +11,9 @@ interface CustomerStatsProps {
 }
 
 export default function CustomerStatsCards({ stats }: CustomerStatsProps) {
+    const sym = useEntityCurrencySymbol();
     const formatCurrency = (amount: number) => {
-        return new Intl.NumberFormat("en-NG", {
-            style: "currency",
-            currency: "NGN",
-            minimumFractionDigits: 0,
-        }).format(amount);
+      return fmtAmount(amount as number, sym);
     };
 
     const statItems = [

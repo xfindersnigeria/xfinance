@@ -9,8 +9,13 @@ import {
   UseGuards,
   Param,
   Delete,
+  Query,
+  Res,
+  BadRequestException,
 } from '@nestjs/common';
+import type { Response } from 'express';
 import { CustomerService } from './customer.service';
+import { DocumentEmailService } from '@/email/document-email.service';
 import { AuthGuard } from '@/auth/guards/auth.guard';
 import { CreateCustomerDto, UpdateCustomerDto } from './dto/customer.dto';
 import { getEffectiveEntityId, getEffectiveGroupId } from '@/auth/utils/context.util';
@@ -32,7 +37,80 @@ import {
 @ApiTags('Customers')
 @Controller('sales/customers')
 export class CustomerController {
-  constructor(private readonly customerService: CustomerService) {}
+  constructor(
+    private readonly customerService: CustomerService,
+    private readonly documentEmail: DocumentEmailService,
+  ) {}
+
+  /** from/to are YYYY-MM-DD; default is the current month. `to` covers the whole day. */
+  private statementRange(from?: string, to?: string): { start: Date; end: Date } {
+    const now = new Date();
+    const start = from ? new Date(`${from}T00:00:00.000Z`) : new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1));
+    const end = to ? new Date(`${to}T23:59:59.999Z`) : new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 0, 23, 59, 59, 999));
+    if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime())) throw new BadRequestException('Dates must be YYYY-MM-DD');
+    if (start > end) throw new BadRequestException('The start date is after the end date');
+    return { start, end };
+  }
+
+  @Get(':customerId/statement')
+  @UseGuards(AuthGuard)
+  @ApiOperation({ summary: 'Customer statement: invoices and payments in a date range, with running balance' })
+  @ApiCookieAuth('cookieAuth')
+  async getStatement(
+    @Req() req,
+    @Param('customerId') customerId: string,
+    @Query('from') from?: string,
+    @Query('to') to?: string,
+  ) {
+    const entityId = getEffectiveEntityId(req);
+    if (!entityId) throw new UnauthorizedException('Access denied!');
+    const { start, end } = this.statementRange(from, to);
+    const { customer, ctx, statement } = await this.documentEmail.customerStatement(customerId, entityId, start, end);
+    const r2 = (n: number) => Math.round((n + Number.EPSILON) * 100) / 100;
+    let running = statement.opening;
+    const rows = statement.rows.map((r) => {
+      running = r2(running + r.charge - r.payment);
+      return { date: r.date, description: r.description, charge: r2(r.charge), payment: r2(r.payment), balance: running };
+    });
+    return {
+      data: {
+        customer,
+        entity: { name: ctx.name, email: ctx.email, phone: ctx.phone },
+        currency: ctx.currency,
+        from: start.toISOString().slice(0, 10),
+        to: end.toISOString().slice(0, 10),
+        opening: r2(statement.opening),
+        charges: r2(statement.charges),
+        payments: r2(statement.payments),
+        closing: r2(statement.closing),
+        rows,
+        outstanding: statement.outstanding.map((o) => ({ ...o, balance: r2(o.balance) })),
+      },
+      message: 'Statement retrieved',
+      statusCode: 200,
+    };
+  }
+
+  @Get(':customerId/statement/pdf')
+  @UseGuards(AuthGuard)
+  @ApiOperation({ summary: 'Customer statement as a PDF (same layout as the emailed statement)' })
+  @ApiCookieAuth('cookieAuth')
+  async getStatementPdf(
+    @Req() req,
+    @Res() res: Response,
+    @Param('customerId') customerId: string,
+    @Query('from') from?: string,
+    @Query('to') to?: string,
+  ) {
+    const entityId = getEffectiveEntityId(req);
+    if (!entityId) throw new UnauthorizedException('Access denied!');
+    const { start, end } = this.statementRange(from, to);
+    const { customer, ctx, statement } = await this.documentEmail.customerStatement(customerId, entityId, start, end);
+    const pdf = await this.documentEmail.renderStatementPdf(customer, ctx, start, end, statement);
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader('Content-Disposition', `attachment; filename=statement-${customer.name.replace(/[^a-z0-9]+/gi, '-')}.pdf`);
+    res.send(pdf);
+  }
 
   @Post()
   @UseGuards(AuthGuard)

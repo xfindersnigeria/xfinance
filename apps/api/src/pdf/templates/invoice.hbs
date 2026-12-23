@@ -57,8 +57,8 @@
           <td>{{@index}}</td>
           <td>{{item.name}}</td>
           <td>{{quantity}}</td>
-          <td>₦{{rate}}</td>
-          <td>₦{{total}}</td>
+          <td>{{../entity.currency}} {{formatCurrency rate}}</td>
+          <td>{{../entity.currency}} {{formatCurrency total}}</td>
         </tr>
       {{/each}}
     </tbody>
@@ -66,10 +66,11 @@
 
   <div class="summary-section">
     <div class="totals">
-      <p>Subtotal: ₦{{invoice.subtotal}}</p>
-      <p>{{#if invoice.taxName}}{{invoice.taxName}}{{else}}Tax{{/if}} ({{invoice.taxRate}}%{{#if invoice.taxInclusive}}, included{{/if}}): ₦{{invoice.tax}}</p>
-      <p><strong>Total:</strong> ₦{{invoice.total}}</p>
-      <p class="balance-due">Balance Due ₦{{invoice.total}}</p>
+      <p>Subtotal: {{entity.currency}} {{formatCurrency invoice.subtotal}}</p>
+      <p>{{#if invoice.taxName}}{{invoice.taxName}}{{else}}Tax{{/if}} ({{invoice.taxRate}}%{{#if invoice.taxInclusive}}, included{{/if}}): {{entity.currency}} {{formatCurrency invoice.tax}}</p>
+      <p><strong>Total:</strong> {{entity.currency}} {{formatCurrency invoice.total}}</p>
+      {{#if invoice.amountPaid}}<p>Payments received: -{{entity.currency}} {{formatCurrency invoice.amountPaid}}</p>{{/if}}
+      <p class="balance-due">Balance Due {{entity.currency}} {{formatCurrency invoice.balanceDue}}</p>
     </div>
   </div>
 

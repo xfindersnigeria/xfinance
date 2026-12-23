@@ -1,3 +1,4 @@
+import Money from "@/components/local/shared/Money";
 import { Badge } from "@/components/ui/badge";
 import { BillActions } from "./BillActions";
 
@@ -70,36 +71,19 @@ export const billsColumns: BillColumn[] = [
     key: "total",
     title: "Amount",
     className: "text-xs",
-    render: (value: unknown) => {
-      const amount = parseFloat(value as string) || 0;
-    const formatted = new Intl.NumberFormat("en-NG", {
-        style: "currency",
-        currency: "NGN",
-      }).format(amount);
-      return (
-        <span className="text-xs font-semibold">{formatted}</span>
-      );
-    },
+    render: (value: unknown) => <Money value={value} className="text-xs font-semibold" />,
   },
   {
     key: "paidAmount",
     title: "Paid",
     className: "text-xs",
-    render: (value: unknown) => (
-      <span className="text-xs text-green-700">
-        {new Intl.NumberFormat("en-NG", { style: "currency", currency: "NGN" }).format(Number(value) || 0)}
-      </span>
-    ),
+    render: (value: unknown) => <Money value={value} className="text-xs text-green-700" />,
   },
   {
     key: "outstandingBalance",
     title: "Balance",
     className: "text-xs",
-    render: (value: unknown) => (
-      <span className="text-xs font-semibold">
-        {new Intl.NumberFormat("en-NG", { style: "currency", currency: "NGN" }).format(Number(value) || 0)}
-      </span>
-    ),
+    render: (value: unknown) => <Money value={value} className="text-xs font-semibold" />,
   },
   {
     key: "status",

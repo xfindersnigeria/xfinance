@@ -1,5 +1,6 @@
 "use client";
 // ...existing code...
+import Money from "@/components/local/shared/Money";
 import { Badge } from "@/components/ui/badge";
 import { Column } from "@/components/local/custom/custom-table";
 import { getInitials } from "@/lib/utils";
@@ -57,14 +58,7 @@ export const chartOfAccountsColumns: Column<any>[] = [
     key: "balance",
     title: "Balance",
     className: "text-xs font-medium",
-    render: (value) => (
-      <span className="text-gray-900 font-medium">
-        {new Intl.NumberFormat("en-NG", {
-          style: "currency",
-          currency: "NGN",
-        }).format(value || 0)}
-      </span>
-    ),
+    render: (value) => <Money value={value} className="text-gray-900 font-medium" />,
   },
   {
     key: "actions",

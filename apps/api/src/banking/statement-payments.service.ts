@@ -147,7 +147,7 @@ export class StatementPaymentsService {
     return out;
   }
 
-  async record(dto: StatementPaymentsDto, entityId: string, groupId: string) {
+  async record(dto: StatementPaymentsDto, entityId: string, groupId: string, userId?: string) {
     const bank = await this.prisma.account.findUnique({ where: { id: dto.accountId }, select: { id: true, entityId: true } });
     if (!bank) throw new NotFoundException('Bank account not found');
     if (bank.entityId !== entityId) throw new ForbiddenException('Account does not belong to this entity');
@@ -161,7 +161,7 @@ export class StatementPaymentsService {
 
     for (const row of dto.rows) {
       try {
-        const result = await this.recordRow(dto.importId, row, dto.accountId, entityId, groupId);
+        const result = await this.recordRow(dto.importId, row, dto.accountId, entityId, groupId, userId);
         result.jobs.forEach((j) => jobs.push(j));
         result.invoiceIds.forEach((i) => touchedInvoices.add(i));
         if (result.created === 0) alreadyImported++;
@@ -192,6 +192,7 @@ export class StatementPaymentsService {
     accountId: string,
     entityId: string,
     groupId: string,
+    userId?: string,
   ): Promise<{ created: number; jobs: { name: string; data: any; opts?: any }[]; invoiceIds: string[] }> {
     const date = parseImportDate(row.date);
     if (!date) throw new BadRequestException(`Date "${row.date}" is not valid`);
@@ -243,6 +244,17 @@ export class StatementPaymentsService {
               entityId,
               groupId,
               postingStatus: 'Pending',
+            },
+          });
+          // Same entry the manual payment form writes, so the invoice timeline shows it
+          await tx.invoiceActivity.create({
+            data: {
+              invoiceId: inv.id,
+              groupId,
+              activityType: 'PaymentReceived',
+              description: `Payment received - ${a.amount}`,
+              performedBy: userId ?? null,
+              metadata: { amount: a.amount, reference, source: 'bank statement' },
             },
           });
           created++;

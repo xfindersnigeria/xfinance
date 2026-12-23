@@ -1,4 +1,5 @@
 "use client";
+import Money from "@/components/local/shared/Money";
 import { Mail, Phone, MapPin } from "lucide-react";
 // ...existing code...
 import { Badge } from "@/components/ui/badge";
@@ -74,12 +75,7 @@ export const customerColumns: Column<Customer>[] = [
     className: "text-xs",
 
     render: (value) => (
-      <span className="font-normal text-gray-700">
-        {new Intl.NumberFormat("en-NG", {
-          style: "currency",
-          currency: "NGN",
-        }).format(value || 0)}
-      </span>
+      <Money value={value} className="font-normal text-gray-700" />
     ),
   },
   {

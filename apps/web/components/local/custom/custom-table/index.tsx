@@ -306,7 +306,11 @@ export function CustomTable<T extends { [key: string]: any }>({
                     "border-t hover:bg-gray-50",
                     onRowClick && "cursor-pointer"
                   )}
-                  onClick={() => onRowClick?.(row, rowIndex)}
+                  onClick={(e) => {
+                    // Buttons, menus, links and inputs inside the row keep their own behaviour
+                    if ((e.target as HTMLElement).closest("button, a, input, select, textarea, [role='menu'], [role='menuitem'], [role='dialog']")) return;
+                    onRowClick?.(row, rowIndex);
+                  }}
                 >
                   {selectableRows && (
                     <td className="px-4 py-2">
