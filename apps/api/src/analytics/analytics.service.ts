@@ -325,7 +325,7 @@ export class AnalyticsService {
             where: {
               entityId,
               status: 'approved',
-              createdAt: { gte: start, lte: endDate },
+              date: { gte: start, lte: endDate },
             },
             _sum: { amount: true },
           }),
@@ -467,7 +467,7 @@ export class AnalyticsService {
         where: {
           entityId,
           status: 'approved',
-          createdAt: { gte: dateRange.startDate, lte: dateRange.endDate },
+          date: { gte: dateRange.startDate, lte: dateRange.endDate },
         },
         include: {
           expenseAccount: {
@@ -842,9 +842,9 @@ export class AnalyticsService {
         this.prisma.receipt.aggregate({ where: { entityId: { in: entityIds }, status: 'Completed', date: { gte: periodStart, lte: periodEnd } }, _sum: { total: true } }),
         this.prisma.paymentReceived.aggregate({ where: { entityId: { in: entityIds }, paidAt: { gte: prevStart, lte: prevEnd } }, _sum: { amount: true } }),
         this.prisma.receipt.aggregate({ where: { entityId: { in: entityIds }, status: 'Completed', date: { gte: prevStart, lte: prevEnd } }, _sum: { total: true } }),
-        this.prisma.expenses.aggregate({ where: { entityId: { in: entityIds }, status: 'approved', createdAt: { gte: periodStart, lte: periodEnd } }, _sum: { amount: true } }),
+        this.prisma.expenses.aggregate({ where: { entityId: { in: entityIds }, status: 'approved', date: { gte: periodStart, lte: periodEnd } }, _sum: { amount: true } }),
         this.prisma.paymentMade.aggregate({ where: { entityId: { in: entityIds }, paymentDate: { gte: periodStart, lte: periodEnd } }, _sum: { amount: true } }),
-        this.prisma.expenses.aggregate({ where: { entityId: { in: entityIds }, status: 'approved', createdAt: { gte: prevStart, lte: prevEnd } }, _sum: { amount: true } }),
+        this.prisma.expenses.aggregate({ where: { entityId: { in: entityIds }, status: 'approved', date: { gte: prevStart, lte: prevEnd } }, _sum: { amount: true } }),
         this.prisma.paymentMade.aggregate({ where: { entityId: { in: entityIds }, paymentDate: { gte: prevStart, lte: prevEnd } }, _sum: { amount: true } }),
         this.prisma.bankAccount.findMany({ where: { entityId: { in: entityIds } }, include: { linkedAccount: { select: { balance: true } } } }),
         this.prisma.accountTransaction.findFirst({ where: { entityId: { in: entityIds }, type: 'BANK', date: { lte: prevEnd } }, orderBy: { date: 'desc' }, select: { runningBalance: true } }),
@@ -918,7 +918,7 @@ export class AnalyticsService {
         const [payments, receipts, expenses, billPays] = await Promise.all([
           this.prisma.paymentReceived.aggregate({ where: { entityId: { in: entityIds }, paidAt: { gte: start, lte: endDate } }, _sum: { amount: true } }),
           this.prisma.receipt.aggregate({ where: { entityId: { in: entityIds }, status: 'Completed', date: { gte: start, lte: endDate } }, _sum: { total: true } }),
-          this.prisma.expenses.aggregate({ where: { entityId: { in: entityIds }, status: 'approved', createdAt: { gte: start, lte: endDate } }, _sum: { amount: true } }),
+          this.prisma.expenses.aggregate({ where: { entityId: { in: entityIds }, status: 'approved', date: { gte: start, lte: endDate } }, _sum: { amount: true } }),
           this.prisma.paymentMade.aggregate({ where: { entityId: { in: entityIds }, paymentDate: { gte: start, lte: endDate } }, _sum: { amount: true } }),
         ]);
 
@@ -951,7 +951,7 @@ export class AnalyticsService {
           const [payments, receipts, expensesAgg, billPayments] = await Promise.all([
             this.prisma.paymentReceived.aggregate({ where: { entityId: entity.id, paidAt: { gte: dateRange.startDate, lte: dateRange.endDate } }, _sum: { amount: true } }),
             this.prisma.receipt.aggregate({ where: { entityId: entity.id, status: 'Completed', date: { gte: dateRange.startDate, lte: dateRange.endDate } }, _sum: { total: true } }),
-            this.prisma.expenses.aggregate({ where: { entityId: entity.id, status: 'approved', createdAt: { gte: dateRange.startDate, lte: dateRange.endDate } }, _sum: { amount: true } }),
+            this.prisma.expenses.aggregate({ where: { entityId: entity.id, status: 'approved', date: { gte: dateRange.startDate, lte: dateRange.endDate } }, _sum: { amount: true } }),
             this.prisma.paymentMade.aggregate({ where: { entityId: entity.id, paymentDate: { gte: dateRange.startDate, lte: dateRange.endDate } }, _sum: { amount: true } }),
           ]);
           const revenue = (payments._sum.amount || 0) + (receipts._sum.total || 0);

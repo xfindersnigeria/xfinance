@@ -98,7 +98,7 @@ export function CashFlow({
               tickMargin={10}
               axisLine={false}
             />
-            <YAxis tickLine={false} axisLine={false} />
+            <YAxis tickLine={false} axisLine={false} width={56} tickFormatter={(v: number) => new Intl.NumberFormat("en", { notation: "compact", maximumFractionDigits: 1 }).format(v)} />
             <ReferenceLine y={0} stroke="var(--border)" strokeDasharray="4 4" />
             <ChartTooltip
               cursor={false}
