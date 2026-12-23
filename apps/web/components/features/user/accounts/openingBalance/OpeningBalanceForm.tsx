@@ -143,8 +143,8 @@ export default function OpeningBalanceForm({
     try {
       const items: any[] = values.items.map((item: any) => ({
         accountId: item.accountId,
-        debit: Math.round(item.debit || 0),
-        credit: Math.round(item.credit || 0),
+        debit: Math.round((Number(item.debit) || 0) * 100) / 100,
+        credit: Math.round((Number(item.credit) || 0) * 100) / 100,
       }));
 
       const payload = {

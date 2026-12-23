@@ -1,4 +1,4 @@
-import { IsString, IsDate, IsArray, IsOptional, IsInt, IsNotEmpty, ValidateNested, Min, Max } from 'class-validator';
+import { IsString, IsDate, IsArray, IsOptional, IsInt, IsNumber, IsNotEmpty, ValidateNested, Min, Max } from 'class-validator';
 import { Type } from 'class-transformer';
 import { ApiPropertyOptional, ApiProperty } from '@nestjs/swagger';
 
@@ -6,10 +6,12 @@ export class CreateOpeningBalanceItemDto {
   @IsString()
   accountId!: string;
 
-  @IsInt()
+  @IsNumber({ maxDecimalPlaces: 2 })
+  @Min(0)
   debit: number = 0;
 
-  @IsInt()
+  @IsNumber({ maxDecimalPlaces: 2 })
+  @Min(0)
   credit: number = 0;
 }
 

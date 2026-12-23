@@ -9,6 +9,7 @@ import { AccountService } from '../accounts/account/account.service';
 import { CreateBankAccountDto } from './dto/create-bank-account.dto';
 import { UpdateBankAccountDto } from './dto/update-bank-account.dto';
 import { CacheService } from '../cache/cache.service';
+import { orderedLedger } from '../accounts/account-transaction/ledger-order.util';
 
 @Injectable()
 export class BankingService {
@@ -417,33 +418,18 @@ export class BankingService {
 
     const skip = (page - 1) * pageSize;
 
-    // Query transactions via the linked account
-    const [transactions, total] = await Promise.all([
-      this.prisma.accountTransaction.findMany({
-        where: {
-          accountId: bankAccount.linkedAccountId,
-          entityId: effectiveEntityId,
-        },
-        skip,
-        take: pageSize,
-        orderBy: { date: 'desc' },
-        include: {
-          account: {
-            select: {
-              id: true,
-              name: true,
-              code: true,
-            },
-          },
-        },
-      }),
-      this.prisma.accountTransaction.count({
-        where: {
-          accountId: bankAccount.linkedAccountId,
-          entityId: effectiveEntityId,
-        },
-      }),
-    ]);
+    // Date order with a running balance computed from the rows (not the figure saved at posting time)
+    const ledger = await orderedLedger(this.prisma, bankAccount.linkedAccountId, effectiveEntityId);
+    const total = ledger.length;
+    const pageRows = ledger.slice(skip, skip + pageSize);
+    const found = await this.prisma.accountTransaction.findMany({
+      where: { id: { in: pageRows.map((r) => r.id) } },
+      include: { account: { select: { id: true, name: true, code: true } } },
+    });
+    const byId = new Map(found.map((t) => [t.id, t]));
+    const transactions = pageRows
+      .map((r) => (byId.has(r.id) ? { ...byId.get(r.id)!, runningBalance: r.balance } : null))
+      .filter((t): t is NonNullable<typeof t> => t !== null);
 
     return {
       data: transactions,

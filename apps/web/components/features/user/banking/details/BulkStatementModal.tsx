@@ -19,6 +19,7 @@ import {
 } from "@/lib/import/aiImport";
 import { analyzeStatement, type StatementAnalysis, type StatementRow } from "@/lib/import/statementTable";
 import { useAiEnabled } from "@/lib/api/hooks/useAi";
+import { useAccount } from "@/lib/api/hooks/useAccounts";
 import { AiPdfNotice } from "@/components/local/shared/AiPdfNotice";
 import { useAccounts, useBulkImportOwnerEntries } from "@/lib/api/hooks/useAccounts";
 import { useBulkImportExpenses } from "@/lib/api/hooks/usePurchases";
@@ -58,6 +59,9 @@ export default function BulkStatementModal({ open, onOpenChange, accountId, acco
   const aiEnabled = useAiEnabled();
   const [pdfConsent, setPdfConsent] = useState(false);
   const sym = useEntityCurrencySymbol();
+  // What this account holds now, to warn when the import will not end on the statement's closing balance
+  const accountRes: any = useAccount(open ? accountId : "").data;
+  const currentBalance = Number(accountRes?.data?.balance ?? accountRes?.balance);
 
   const [step, setStep] = useState<Step>("upload");
   const [busy, setBusy] = useState(false);
@@ -384,6 +388,24 @@ export default function BulkStatementModal({ open, onOpenChange, accountId, acco
                 <p className="font-semibold">{analysis.closing !== null ? fmtAmount(analysis.closing, sym) : "-"}</p>
               </div>
             </div>
+
+            {analysis.closing !== null && Number.isFinite(currentBalance) && (() => {
+              const included = lines.filter((l) => l.include);
+              const after = Math.round((currentBalance + included.reduce((s, l) => s + (l.direction === "in" ? l.amount : -l.amount), 0)) * 100) / 100;
+              const gap = Math.round(((analysis.closing as number) - after) * 100) / 100;
+              if (Math.abs(gap) < 0.01) return null;
+              return (
+                <div className="flex items-start gap-2 rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">
+                  <AlertTriangle className="w-4 h-4 mt-0.5 shrink-0" />
+                  <span>
+                    This account holds {fmtAmount(currentBalance, sym)} now. After importing the selected rows it will show{" "}
+                    {fmtAmount(after, sym)}, but the statement closes at {fmtAmount(analysis.closing as number, sym)} (difference{" "}
+                    {fmtAmount(gap, sym)}). That usually means the account's opening balance ({analysis.opening !== null ? fmtAmount(analysis.opening, sym) : "the statement's opening balance"}) has not been
+                    entered: add it under Accounts &gt; Opening Balances, dated before the first transaction.
+                  </span>
+                </div>
+              );
+            })()}
 
             {usedAi && (
               <div className="rounded-lg border border-blue-200 bg-blue-50 p-3 text-sm text-blue-900">

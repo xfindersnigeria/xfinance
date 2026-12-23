@@ -10,6 +10,7 @@ import {
 } from './dto/account-transaction.dto';
 import { AccountTransactionWhereInput } from 'prisma/generated/models';
 import { CacheService } from '@/cache/cache.service';
+import { orderedLedger } from './ledger-order.util';
 
 @Injectable()
 export class AccountTransactionService {
@@ -236,11 +237,15 @@ export class AccountTransactionService {
 
     const skip = (Math.max(1, page) - 1) * pageSize;
 
-    const [transactions, total] = await Promise.all([
+    // Date order with a running balance computed from the rows (not the figure saved at posting time)
+    const ledger = await orderedLedger(this.prisma, accountId, entityId);
+    const pageRows = ledger.slice(skip, skip + pageSize);
+    const balanceOf = new Map(pageRows.map((r) => [r.id, r.balance]));
+
+    const [fetched, total] = await Promise.all([
       this.prisma.accountTransaction.findMany({
         where: {
-          accountId,
-          entityId,
+          id: { in: pageRows.map((r) => r.id) },
         },
         include: {
           account: {
@@ -266,19 +271,13 @@ export class AccountTransactionService {
             },
           },
         },
-        orderBy: {
-          date: 'desc',
-        },
-        skip,
-        take: pageSize,
       }),
-      this.prisma.accountTransaction.count({
-        where: {
-          accountId,
-          entityId,
-        },
-      }),
+      Promise.resolve(ledger.length),
     ]);
+    const byId = new Map(fetched.map((t) => [t.id, t]));
+    const transactions = pageRows
+      .map((r) => (byId.has(r.id) ? { ...byId.get(r.id)!, runningBalance: balanceOf.get(r.id)! } : null))
+      .filter((t): t is NonNullable<typeof t> => t !== null);
 
     return {
       data: transactions,

@@ -17,7 +17,7 @@ import {
 } from './dto/opening-balance.dto';
 import { generateJournalReference } from '@/auth/utils/helper';
 import { CacheService } from '@/cache/cache.service';
-import { sameAmount } from '@/lib/money.util';
+import { round2, sameAmount } from '@/lib/money.util';
 
 interface AccountValidationResult {
   valid: boolean;
@@ -224,10 +224,10 @@ export class OpeningBalanceService {
     let totalDebit = 0;
     let totalCredit = 0;
     for (const item of dto.items) {
-      totalDebit += item.debit;
-      totalCredit += item.credit;
+      totalDebit = round2(totalDebit + item.debit);
+      totalCredit = round2(totalCredit + item.credit);
     }
-    const difference = totalCredit - totalDebit;
+    const difference = round2(totalCredit - totalDebit);
 
     const openingBalance = await tx.openingBalance.create({
       data: {
@@ -706,10 +706,10 @@ export class OpeningBalanceService {
       let totalDebit = existing.totalDebit;
       let totalCredit = existing.totalCredit;
       if (dto.items && dto.items.length > 0) {
-        totalDebit = dto.items.reduce((sum, i) => sum + i.debit, 0);
-        totalCredit = dto.items.reduce((sum, i) => sum + i.credit, 0);
+        totalDebit = round2(dto.items.reduce((sum, i) => sum + i.debit, 0));
+        totalCredit = round2(dto.items.reduce((sum, i) => sum + i.credit, 0));
       }
-      const difference = totalCredit - totalDebit;
+      const difference = round2(totalCredit - totalDebit);
 
       const result = await this.prisma.$transaction(async (tx) => {
         if (dto.items && dto.items.length > 0) {

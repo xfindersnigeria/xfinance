@@ -1842,9 +1842,9 @@ model OpeningBalance {
   groupId        String // denormalized — extraction handle
   fiscalYear     String?
   date           DateTime
-  totalCredit    Int                  @default(0)
-  totalDebit     Int                  @default(0)
-  difference     Int                  @default(0)
+  totalCredit    Float                  @default(0)
+  totalDebit     Float                  @default(0)
+  difference     Float                  @default(0)
   status         OpeningBalanceStatus @default(Draft)
   note           String?
   reversalReason String?
@@ -1865,8 +1865,8 @@ model OpeningBalanceItem {
   id               String         @id @default(cuid())
   openingBalanceId String
   accountId        String
-  debit            Int            @default(0)
-  credit           Int            @default(0)
+  debit            Float            @default(0)
+  credit           Float            @default(0)
   createdAt        DateTime       @default(now())
   updatedAt        DateTime       @default(now()) @updatedAt
   openingBalance   OpeningBalance @relation(fields: [openingBalanceId], references: [id], onDelete: Cascade)
