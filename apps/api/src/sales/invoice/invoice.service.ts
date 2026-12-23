@@ -785,7 +785,10 @@ export class InvoiceService {
         );
       }
 
-      return withInvoiceParty(invoice);
+      // What has been paid and what is still owed (the detail page showed the full amount before)
+      const amountPaid = Math.round(invoice.paymentReceived.reduce((s, p) => s + p.amount, 0) * 100) / 100;
+      const balanceDue = Math.max(0, Math.round((invoice.total - amountPaid) * 100) / 100);
+      return { ...withInvoiceParty(invoice), amountPaid, balanceDue };
     } catch (error) {
       if (error instanceof HttpException) throw error;
       throw new HttpException(

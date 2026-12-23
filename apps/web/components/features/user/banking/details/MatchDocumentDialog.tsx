@@ -112,10 +112,10 @@ export default function MatchDocumentDialog({ open, onOpenChange, kind, rowAmoun
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-2xl max-h-[90vh] overflow-y-auto">
+      <DialogContent className="w-[calc(100vw-2rem)] sm:max-w-2xl max-h-[90vh] overflow-y-auto overflow-x-hidden [&>*]:min-w-0">
         <DialogHeader>
           <DialogTitle>Match to {noun}s</DialogTitle>
-          <p className="text-sm text-gray-500 break-words">
+          <p className="text-sm text-gray-500 break-all line-clamp-2" title={rowDescription}>
             {fmtAmount(rowAmount, sym)} · {rowDescription}
           </p>
         </DialogHeader>
@@ -130,7 +130,7 @@ export default function MatchDocumentDialog({ open, onOpenChange, kind, rowAmoun
           />
         </div>
 
-        <div className="rounded-lg border divide-y max-h-72 overflow-y-auto">
+        <div className="rounded-lg border divide-y max-h-72 overflow-y-auto overflow-x-hidden">
           {isLoading && <p className="p-3 text-sm text-gray-500">Loading...</p>}
           {!isLoading && docs.length === 0 && (
             <p className="p-3 text-sm text-gray-500">No unpaid {noun}s found{debounced ? " for that search" : ""}.</p>
@@ -139,7 +139,7 @@ export default function MatchDocumentDialog({ open, onOpenChange, kind, rowAmoun
             const avail = availableOf(d);
             const on = !!picked[d.id];
             return (
-              <div key={d.id} className={`flex items-center gap-3 p-3 text-sm ${avail <= 0.004 ? "opacity-50" : ""}`}>
+              <div key={d.id} className={`flex items-center gap-2 p-3 text-sm ${avail <= 0.004 ? "opacity-50" : ""}`}>
                 <Checkbox checked={on} disabled={avail <= 0.004} onCheckedChange={(v) => toggle(d, v === true)} />
                 <div className="flex-1 min-w-0">
                   <p className="font-medium truncate">{d.party}</p>
@@ -152,7 +152,7 @@ export default function MatchDocumentDialog({ open, onOpenChange, kind, rowAmoun
                   <p className="font-medium">{fmtAmount(avail, sym)}</p>
                 </div>
                 <Input
-                  className="w-32 text-right"
+                  className="w-28 shrink-0 text-right"
                   type="number"
                   step="0.01"
                   min="0"

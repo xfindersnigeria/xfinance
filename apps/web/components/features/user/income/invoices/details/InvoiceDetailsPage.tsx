@@ -139,7 +139,9 @@ export default function InvoiceDetailsPage() {
         tax: taxVal,
         taxRate: taxRateVal,
         total: totalVal || (fetchedInvoice as any).total || totalVal,
-        balanceDue: (fetchedInvoice as any).balanceDue || subtotalVal,
+        // ?? not ||: a fully paid invoice has a balance of 0, which must not fall back to the full amount
+        balanceDue: (fetchedInvoice as any).balanceDue ?? (totalVal || (fetchedInvoice as any).total),
+        amountPaid: (fetchedInvoice as any).amountPaid ?? 0,
         currency: (fetchedInvoice as any).currency || "USD",
         notes: (fetchedInvoice as any).notes || entityConfig?.invoiceNotes || "",
         bankDetails: sampleBank,
@@ -274,6 +276,7 @@ export default function InvoiceDetailsPage() {
               taxInclusive={!!(fetchedInvoice as any)?.taxInclusive}
               total={invoice.total}
               balanceDue={invoice.balanceDue}
+              amountPaid={(invoice as any).amountPaid ?? 0}
               currency={invoice.currency}
             />
           </div>

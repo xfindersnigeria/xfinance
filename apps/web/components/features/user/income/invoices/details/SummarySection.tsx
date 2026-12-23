@@ -11,6 +11,8 @@ interface SummarySectionProps {
   taxInclusive?: boolean;
   total: number;
   balanceDue: number;
+  /** Payments received so far */
+  amountPaid?: number;
   currency: string;
 }
 
@@ -22,6 +24,7 @@ export default function SummarySection({
   taxInclusive = false,
   total,
   balanceDue,
+  amountPaid = 0,
   currency,
 }: SummarySectionProps) {
   const sym = useEntityCurrencySymbol();
@@ -59,6 +62,15 @@ export default function SummarySection({
             })}
           </span>
         </div>
+        {amountPaid > 0 && (
+          <div className="flex justify-between text-sm text-gray-600">
+            <span>Payments received</span>
+            <span>
+              -{sym}
+              {amountPaid.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+            </span>
+          </div>
+        )}
         <div className="flex justify-between text-base font-semibold bg-blue-50 px-3 py-2 rounded">
           <span className="text-blue-900">Balance Due</span>
           <span className="text-blue-900">
