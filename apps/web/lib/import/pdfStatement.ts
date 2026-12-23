@@ -1,4 +1,4 @@
-import type { Cell } from "./statementTable";
+import { normaliseHeading, type Cell } from "./statementTable";
 
 /**
  * Reads a bank statement PDF that has real text (not a scan) on the user's own device: no AI,
@@ -37,7 +37,16 @@ function toLines(items: PdfItem[]): PdfItem[][] {
 }
 
 /** The heading line: names a balance and at least one money column */
-function readHeader(line: PdfItem[]): { left: Left[]; nums: Num[] } | null {
+function readHeader(rawLine: PdfItem[]): { left: Left[]; nums: Num[] } | null {
+  // "Money" "In" are two words on the page but one column heading: join them when they mean debit/credit
+  const line: PdfItem[] = [];
+  for (const it of rawLine) {
+    const prev = line[line.length - 1];
+    const joined = prev ? normaliseHeading(`${prev.s} ${it.s}`).trim() : "";
+    if (prev && (joined === "debit" || joined === "credit") && it.x - (prev.x + prev.w) < 12) {
+      line[line.length - 1] = { x: prev.x, y: prev.y, w: it.x + it.w - prev.x, s: joined };
+    } else line.push(it);
+  }
   const words = line.map((i) => i.s.trim().toLowerCase());
   if (!words.some((w) => w === "balance")) return null;
   if (!words.some((w) => NUM_LABEL.test(w) && w !== "balance")) return null;

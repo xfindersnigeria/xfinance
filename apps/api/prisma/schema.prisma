@@ -73,7 +73,7 @@ model GroupCustomization {
 
 model Entity {
   id                   String                 @id @default(cuid())
-  name                 String                 @unique
+  name                 String
   groupId              String
   address              String?
   city                 String?
@@ -152,6 +152,7 @@ model Entity {
 
   @@index([name, taxId, email])
   @@index([groupId])
+  @@unique([groupId, name])
 }
 
 model User {

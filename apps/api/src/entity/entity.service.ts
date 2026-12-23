@@ -150,6 +150,12 @@ export class EntityService {
 
       return entity;
     } catch (error) {
+      if ((error as any)?.code === 'P2002') {
+        throw new HttpException(
+          `An entity named "${createEntityDto.name}" already exists in this group. Use a different name.`,
+          HttpStatus.CONFLICT,
+        );
+      }
       throw new HttpException(
         `${error instanceof Error ? error.message : String(error)}`,
         HttpStatus.BAD_REQUEST,
@@ -215,10 +221,17 @@ export class EntityService {
   ) {
     await this.findOne(id, effectiveGroupId); // Reuse findOne to check for existence and permission
 
-    const result = await this.prisma.entity.update({
-      where: { id },
-      data: updateEntityDto,
-    });
+    const result = await this.prisma.entity
+      .update({ where: { id }, data: updateEntityDto })
+      .catch((e) => {
+        if (e?.code === 'P2002') {
+          throw new HttpException(
+            'Another entity in this group already has that name. Use a different name.',
+            HttpStatus.CONFLICT,
+          );
+        }
+        throw e;
+      });
 
     // Keep Settings.baseCurrency in sync when currency changes on the entity
     if (updateEntityDto.currency !== undefined) {

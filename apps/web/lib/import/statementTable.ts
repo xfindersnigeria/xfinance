@@ -62,12 +62,27 @@ type Group = "date" | "desc" | "debit" | "credit" | "balance" | "amount" | "ref"
 const GROUP_WORDS: Record<Group, string[]> = {
   date: ["date"],
   desc: ["description", "narration", "narrative", "particulars", "details", "remarks", "memo"],
-  debit: ["debit", "withdrawal", "withdrawals", "dr"],
-  credit: ["credit", "deposit", "deposits", "cr"],
+  debit: ["debit", "debits", "withdrawal", "withdrawals", "withdrawn", "dr", "outflow", "outflows"],
+  credit: ["credit", "credits", "deposit", "deposits", "lodgement", "lodgements", "lodgment", "lodgments", "cr", "inflow", "inflows"],
   balance: ["balance"],
   amount: ["amount", "amt"],
   ref: ["reference", "ref", "cheque", "check"],
 };
+
+/**
+ * Banks name the money columns in many ways. Phrases that only mean in/out together with a
+ * money word ("Money In", "Paid out", "Amount Out", "Payments in") are turned into the standard
+ * words, so a bare "in"/"out" elsewhere in a letterhead is never mistaken for a column.
+ */
+export function normaliseHeading(s: string): string {
+  return s
+    .toLowerCase()
+    .replace(/\b(?:money|paid|cash|funds|amount|amt|payments?|receipts?|transactions?|txn|trans)\s*[-_/]?\s*(?:out|outgoing|outgoings|debited|spent)\b/g, " debit ")
+    .replace(/\b(?:money|paid|cash|funds|amount|amt|payments?|receipts?|transactions?|txn|trans)\s*[-_/]?\s*(?:in|incoming|received|credited)\b/g, " credit ")
+    .replace(/\bmoneyout\b/g, " debit ")
+    .replace(/\bmoneyin\b/g, " credit ")
+    .replace(/\b(?:money|paid|cash)\s+(?:out|in)\b/g, " ");
+}
 
 const rowText = (row: Cell[]) =>
   row
@@ -76,7 +91,7 @@ const rowText = (row: Cell[]) =>
     .toLowerCase();
 
 function groupsIn(text: string): Group[] {
-  const words = text.match(/[a-z]+/g) ?? [];
+  const words = normaliseHeading(text).match(/[a-z]+/g) ?? [];
   const found: Group[] = [];
   (Object.keys(GROUP_WORDS) as Group[]).forEach((g) => {
     if (words.some((w) => GROUP_WORDS[g].includes(w))) found.push(g);
@@ -222,7 +237,7 @@ function resolveColumns(raw: Cell[][], headerRow: number, overrides?: Record<num
   // The order the headings name the money columns in (headings may be merged into one cell)
   const order: Group[] = [];
   header.forEach((cell) => {
-    const words = (typeof cell === "string" ? cell : "").toLowerCase().match(/[a-z]+/g) ?? [];
+    const words = normaliseHeading(typeof cell === "string" ? cell : "").match(/[a-z]+/g) ?? [];
     words.forEach((w) => {
       (["debit", "credit", "balance", "amount"] as Group[]).forEach((g) => {
         if (GROUP_WORDS[g].includes(w) && !order.includes(g)) order.push(g);
