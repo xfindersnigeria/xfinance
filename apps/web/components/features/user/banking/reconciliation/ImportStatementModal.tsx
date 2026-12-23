@@ -2,7 +2,7 @@
 
 import { useRef, useState } from "react";
 import * as XLSX from "xlsx";
-import { loadTable, suggestMapping, mergeMapping, isPdf, readStatement, fileToRawGrid, type SheetTable } from "@/lib/import/aiImport";
+import { loadTable, suggestMapping, mergeMapping, isPdf, readStatement, readStatementPdf, fileToRawGrid, type SheetTable } from "@/lib/import/aiImport";
 import { analyzeStatement, type StatementAnalysis, type StatementRow } from "@/lib/import/statementTable";
 import { fmtAmount, useEntityCurrencySymbol } from "@/lib/api/hooks/useCurrencyFormat";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -157,10 +157,7 @@ export default function ImportStatementModal({
 
   const handleFile = (file: File) => {
     if (isPdf(file)) {
-      if (!(aiEnabled && pdfConsent)) {
-        toast.error("Tick the AI notice below before uploading a PDF");
-        return;
-      }
+      // read on this device first; the AI notice only matters if that fails
     } else if (!/\.(csv|xlsx|xls)$/i.test(file.name)) {
       toast.error("Only CSV, Excel (.xlsx/.xls)" + (aiEnabled ? " or PDF" : "") + " files are supported");
       return;
@@ -197,6 +194,13 @@ export default function ImportStatementModal({
           startReview(read.analysis, read.usedAi);
           return;
         }
+      }
+      if (isPdf(selectedFile)) {
+        const read = await readStatementPdf(selectedFile, aiEnabled && pdfConsent);
+        setPdfWarnings(read.warnings);
+        setFromPdf(read.via === "ai");
+        startReview(read.analysis, read.via === "ai");
+        return;
       }
       const t: SheetTable = await loadTable(selectedFile, "statement", {
         pdfAllowed: aiEnabled && pdfConsent,
@@ -381,7 +385,7 @@ export default function ImportStatementModal({
             <input
               ref={inputRef}
               type="file"
-              accept={aiEnabled ? ".csv,.xlsx,.xls,.pdf" : ".csv,.xlsx,.xls"}
+              accept=".csv,.xlsx,.xls,.pdf"
               className="hidden"
               onChange={(e) => {
                 const file = e.target.files?.[0];

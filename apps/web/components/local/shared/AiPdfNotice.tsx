@@ -18,7 +18,7 @@ export function AiPdfNotice({
     <label className="flex items-start gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2.5 text-xs text-amber-900">
       <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0" />
       <span className="flex-1">
-        <span className="font-semibold">Uploading a PDF?</span> It is sent in full to an AI service
+        <span className="font-semibold">Uploading a PDF?</span> Bank statements with real text are read on your device and never leave it. Only if that fails (a scan, or an unusual layout) and you tick below is it sent in full to an AI service
         (Google Gemini) to read the table, so names, account numbers and amounts in it leave your
         system. CSV and Excel files only share column names and a few masked sample rows. Check the
         extracted rows before importing.

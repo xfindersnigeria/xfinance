@@ -10,7 +10,7 @@ import { AI_TARGETS, AiPurpose } from './ai-targets';
 import { redactCell, redactRows } from './redact.util';
 
 const API_BASE = 'https://generativelanguage.googleapis.com/v1beta/models';
-const TIMEOUT_MS = 45_000;
+const TIMEOUT_MS = 120_000; // a long statement PDF takes ~40s+ to read
 
 export interface ColumnMapping {
   /** target field -> the uploaded header that holds it (null when no column fits) */
@@ -83,9 +83,19 @@ export class AiService {
         signal: controller.signal,
       });
       if (!res.ok) {
-        // status only: the response body can echo the request
-        this.logger.warn(`Gemini request failed with status ${res.status}`);
-        throw new BadGatewayException('The AI service could not process this request');
+        // Log Google's error category + short reason (e.g. INVALID_ARGUMENT, "document has no pages"),
+        // never the raw body: it can echo the request
+        let reason = '';
+        try {
+          const err: any = (await res.json())?.error;
+          reason = [err?.status, String(err?.message ?? '').slice(0, 140)].filter(Boolean).join(': ');
+        } catch {
+          /* no readable body */
+        }
+        this.logger.warn(`Gemini request failed with status ${res.status}${reason ? ` (${reason})` : ''}`);
+        throw new BadGatewayException(
+          res.status === 429 ? 'The AI service is busy, try again in a minute' : 'The AI service could not process this file',
+        );
       }
       const body: any = await res.json();
       const text: string | undefined = body?.candidates?.[0]?.content?.parts?.[0]?.text;
@@ -97,8 +107,11 @@ export class AiService {
       }
     } catch (e) {
       if (e instanceof HttpException) throw e;
+      const aborted = (e as Error)?.name === 'AbortError';
       this.logger.warn(`Gemini request error: ${(e as Error)?.name ?? 'unknown'}`);
-      throw new BadGatewayException('The AI service is unavailable right now');
+      throw new BadGatewayException(
+        aborted ? 'The AI service took too long to read this file' : 'The AI service is unavailable right now',
+      );
     } finally {
       clearTimeout(timer);
     }

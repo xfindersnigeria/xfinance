@@ -1,6 +1,7 @@
 import * as XLSX from "xlsx";
 import { analyzeStatement, detectHeaderRow, statementToTable, type Cell, type Role, type StatementAnalysis } from "./statementTable";
 import { apiClient } from "@/lib/api/client";
+import { readPdfGrid } from "./pdfStatement";
 
 /** What an import screen needs from the uploaded table (must match the server's ai-targets) */
 export type ImportPurpose = "expense" | "income" | "asset" | "statement";
@@ -190,6 +191,53 @@ export async function readStatement(
     // AI is optional: fall back to what the built-in reader found
   }
   return { analysis: builtIn, usedAi: false };
+}
+
+/**
+ * Read a bank statement PDF. A PDF with real text is read on the user's device (exact, private, no
+ * AI, checked against the running balance). Only when that fails - a scan, or a layout the reader
+ * does not know - and the user has accepted the AI notice is the file sent to AI. Throws a message
+ * that says which step failed, so the user knows what to do next.
+ */
+export async function readStatementPdf(
+  file: File,
+  aiAllowed: boolean,
+): Promise<{ analysis: StatementAnalysis; warnings: string[]; via: "device" | "ai" }> {
+  if (file.size > MAX_UPLOAD_BYTES) throw new Error("File too large - max 10MB");
+  let local: StatementAnalysis | null = null;
+  try {
+    const grid = await readPdfGrid(file);
+    if (grid.length) local = analyzeStatement(grid, { headerRow: 0 });
+  } catch {
+    local = null; // damaged, password-protected or unreadable: treated as "no text found"
+  }
+  const localOk = !!local && local.rows.length > 0;
+  if (localOk && problemScore(local) === 0) return { analysis: local!, warnings: [], via: "device" };
+
+  if (!aiAllowed) {
+    if (localOk) {
+      return { analysis: local!, warnings: ["Some rows did not match the running balance - check them before importing"], via: "device" };
+    }
+    throw new Error(
+      "No statement table could be read from this PDF (it may be a scan or an unusual layout). Tick the AI notice to let AI try, or download CSV/Excel from your bank.",
+    );
+  }
+  if (file.size > MAX_PDF_BYTES) throw new Error("PDF too large for AI reading - max 8MB");
+
+  let t: SheetTable;
+  try {
+    t = await extractPdfTable(file, "statement");
+  } catch (e) {
+    if (localOk) return { analysis: local!, warnings: ["AI could not help, so this is the on-device reading - check every flagged row"], via: "device" };
+    const why = e instanceof Error && e.message ? e.message : "the AI service did not answer";
+    throw new Error(`AI could not read this PDF (${why}). Try again, or download CSV/Excel from your bank.`);
+  }
+  const viaAi = analyzeStatement([t.headers, ...t.rows], { headerRow: 0 });
+  if (viaAi && viaAi.rows.length && (!localOk || problemScore(viaAi) < problemScore(local))) {
+    return { analysis: viaAi, warnings: t.warnings, via: "ai" };
+  }
+  if (localOk) return { analysis: local!, warnings: ["Some rows did not match the running balance - check them before importing"], via: "device" };
+  throw new Error("AI read the PDF but found no debit/credit table in it. Try CSV/Excel from your bank.");
 }
 
 export interface AccountSuggestion {

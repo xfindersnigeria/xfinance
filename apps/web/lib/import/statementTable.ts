@@ -152,6 +152,9 @@ export function parseDate(c: Cell): string | null {
   if (m) return `${m[3]}-${pad(+m[2])}-${pad(+m[1])}`;
   m = s.match(/^(\d{1,2})[\s\-\/]([A-Za-z]{3,4})[a-z]*[\s\-\/,]*(\d{4})$/);
   if (m && MONTHS[m[2].toLowerCase()]) return `${m[3]}-${pad(MONTHS[m[2].toLowerCase()])}-${pad(+m[1])}`;
+  // 06-MAR-26 (two-digit year, as printed on many bank PDFs)
+  m = s.match(/^(\d{1,2})[\s\-\/]([A-Za-z]{3,4})[a-z]*[\s\-\/,]*(\d{2})$/);
+  if (m && MONTHS[m[2].toLowerCase()]) return `${+m[3] < 70 ? 2000 + +m[3] : 1900 + +m[3]}-${pad(MONTHS[m[2].toLowerCase()])}-${pad(+m[1])}`;
   return null;
 }
 

@@ -12,8 +12,8 @@ import {
   CONFIDENT,
   fileToRawGrid,
   isPdf,
-  loadTable,
   readStatement,
+  readStatementPdf,
   suggestAccounts,
   type AccountSuggestion,
 } from "@/lib/import/aiImport";
@@ -153,18 +153,16 @@ export default function BulkStatementModal({ open, onOpenChange, accountId, acco
   }
 
   async function handleFile(file: File) {
-    if (isPdf(file)) {
-      if (!aiEnabled) return toast.error("PDF reading is not switched on for this workspace");
-      if (!pdfConsent) return toast.error("Tick the AI notice below before uploading a PDF");
-    }
     setBusy(true);
     try {
       let a: StatementAnalysis | null;
       let ai = false;
       if (isPdf(file)) {
-        const t = await loadTable(file, "statement", { pdfAllowed: true });
-        t.warnings.forEach((w) => toast.warning(w, { duration: 12000 }));
-        a = analyzeStatement([t.headers, ...t.rows], { headerRow: 0 });
+        // Read on this device first; AI only if that fails and the notice was accepted
+        const read = await readStatementPdf(file, aiEnabled && pdfConsent);
+        read.warnings.forEach((w) => toast.warning(w, { duration: 12000 }));
+        a = read.analysis;
+        ai = read.via === "ai";
       } else {
         const read = await readStatement(await fileToRawGrid(file), aiEnabled);
         a = read.analysis;
