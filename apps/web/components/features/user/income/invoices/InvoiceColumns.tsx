@@ -77,6 +77,26 @@ export const InvoiceColumns: Column<Invoice>[] = [
     ),
   },
   {
+    key: "paidAmount",
+    title: "Paid",
+    className: "text-xs",
+    render: (value) => (
+      <span className="text-green-700">
+        {new Intl.NumberFormat("en-US", { style: "currency", currency: "NGN" }).format(Number(value) || 0)}
+      </span>
+    ),
+  },
+  {
+    key: "outstandingBalance",
+    title: "Balance",
+    className: "text-xs",
+    render: (value) => (
+      <span className="font-medium">
+        {new Intl.NumberFormat("en-US", { style: "currency", currency: "NGN" }).format(Number(value) || 0)}
+      </span>
+    ),
+  },
+  {
     key: "status",
     title: "Status",
     className: "text-xs",

@@ -82,6 +82,26 @@ export const billsColumns: BillColumn[] = [
     },
   },
   {
+    key: "paidAmount",
+    title: "Paid",
+    className: "text-xs",
+    render: (value: unknown) => (
+      <span className="text-xs text-green-700">
+        {new Intl.NumberFormat("en-NG", { style: "currency", currency: "NGN" }).format(Number(value) || 0)}
+      </span>
+    ),
+  },
+  {
+    key: "outstandingBalance",
+    title: "Balance",
+    className: "text-xs",
+    render: (value: unknown) => (
+      <span className="text-xs font-semibold">
+        {new Intl.NumberFormat("en-NG", { style: "currency", currency: "NGN" }).format(Number(value) || 0)}
+      </span>
+    ),
+  },
+  {
     key: "status",
     title: "Status",
     className: "text-xs",

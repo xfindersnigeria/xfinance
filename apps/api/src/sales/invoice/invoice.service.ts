@@ -599,7 +599,8 @@ export class InvoiceService {
 
       const enrichedInvoices = invoices.map(({ paymentReceived, ...inv }) => {
         const totalPaid = paymentReceived.reduce((s, p) => s + p.amount, 0);
-        return withInvoiceParty({ ...inv, outstandingBalance: inv.total - totalPaid });
+        const paidAmount = Math.round(totalPaid * 100) / 100;
+        return withInvoiceParty({ ...inv, paidAmount, outstandingBalance: Math.max(0, Math.round((inv.total - totalPaid) * 100) / 100) });
       });
 
       return {
