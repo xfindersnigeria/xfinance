@@ -1177,12 +1177,13 @@ export class InvoiceService {
       const unpaidInvoices = await this.prisma.invoice.findMany({
         where: {
           entityId,
-          status: { in: ['Sent', 'Overdue'] },
+          status: { in: ['Sent', 'Overdue', 'Partial'] },
         },
         select: {
           total: true,
           dueDate: true,
           status: true,
+          paymentReceived: { select: { amount: true } },
         },
       });
 
@@ -1196,16 +1197,19 @@ export class InvoiceService {
       unpaidInvoices.forEach((invoice) => {
         // const ageInMs = now.getTime() - new Date(invoice.invoiceDate).getTime();
         // const ageInDays = Math.floor(ageInMs / (1000 * 60 * 60 * 24));
+        // what is still owed: total minus payments received
+        const owed = Math.round((invoice.total - invoice.paymentReceived.reduce((s, p) => s + p.amount, 0)) * 100) / 100;
+        if (owed <= 0) return;
         const ageInMs = now.getTime() - new Date(invoice.dueDate).getTime();
         const ageInDays = Math.floor(ageInMs / (1000 * 60 * 60 * 24));
         if (ageInDays <= 30) {
-          aging['0-30'] += invoice.total;
+          aging['0-30'] += owed;
         } else if (ageInDays <= 60) {
-          aging['31-60'] += invoice.total;
+          aging['31-60'] += owed;
         } else if (ageInDays <= 90) {
-          aging['61-90'] += invoice.total;
+          aging['61-90'] += owed;
         } else {
-          aging['90+'] += invoice.total;
+          aging['90+'] += owed;
         }
       });
 

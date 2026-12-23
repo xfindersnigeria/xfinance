@@ -565,6 +565,7 @@ export class AnalyticsService {
         select: {
           total: true,
           dueDate: true,
+          paymentReceived: { select: { amount: true } },
         },
       });
 
@@ -575,18 +576,21 @@ export class AnalyticsService {
         '90+': 0,
       };
 
-      unpaidInvoices.forEach((invoice) => {
-        const ageInMs = now.getTime() - new Date(invoice.dueDate).getTime();
+      unpaidInvoices.forEach((inv) => {
+        // what is still owed: total minus payments received
+        const owed = Math.round((inv.total - inv.paymentReceived.reduce((s, p) => s + p.amount, 0)) * 100) / 100;
+        if (owed <= 0) return;
+        const ageInMs = now.getTime() - new Date(inv.dueDate).getTime();
         const ageInDays = Math.floor(ageInMs / (1000 * 60 * 60 * 24));
 
         if (ageInDays <= 30) {
-          aging['0-30'] += invoice.total;
+          aging['0-30'] += owed;
         } else if (ageInDays <= 60) {
-          aging['31-60'] += invoice.total;
+          aging['31-60'] += owed;
         } else if (ageInDays <= 90) {
-          aging['61-90'] += invoice.total;
+          aging['61-90'] += owed;
         } else {
-          aging['90+'] += invoice.total;
+          aging['90+'] += owed;
         }
       });
 
@@ -614,6 +618,7 @@ export class AnalyticsService {
         select: {
           total: true,
           dueDate: true,
+          paymentsMade: { select: { amount: true } },
         },
       });
 
@@ -625,17 +630,20 @@ export class AnalyticsService {
       };
 
       unpaidBills.forEach((bill) => {
+        // what is still owed: total minus payments made
+        const owed = Math.round((bill.total - bill.paymentsMade.reduce((s, p) => s + p.amount, 0)) * 100) / 100;
+        if (owed <= 0) return;
         const ageInMs = now.getTime() - new Date(bill.dueDate).getTime();
         const ageInDays = Math.floor(ageInMs / (1000 * 60 * 60 * 24));
 
         if (ageInDays <= 30) {
-          aging['0-30'] += bill.total;
+          aging['0-30'] += owed;
         } else if (ageInDays <= 60) {
-          aging['31-60'] += bill.total;
+          aging['31-60'] += owed;
         } else if (ageInDays <= 90) {
-          aging['61-90'] += bill.total;
+          aging['61-90'] += owed;
         } else {
-          aging['90+'] += bill.total;
+          aging['90+'] += owed;
         }
       });
 
