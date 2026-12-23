@@ -30,13 +30,41 @@ import { UpdateBankAccountDto } from './dto/update-bank-account.dto';
 import { BankAccountDto } from './dto/bank-account.dto';
 import { getEffectiveEntityId, getEffectiveGroupId } from '@/auth/utils/context.util';
 import { AuthGuard } from '@/auth/guards/auth.guard';
+import { StatementPaymentsService } from './statement-payments.service';
+import { StatementPaymentsDto } from './dto/statement-payments.dto';
 
 @ApiTags('Banking')
 @ApiBearerAuth()
 @UseGuards(AuthGuard)
 @Controller('banking')
 export class BankingController {
-  constructor(private readonly bankingService: BankingService) {}
+  constructor(
+    private readonly bankingService: BankingService,
+    private readonly statementPayments: StatementPaymentsService,
+  ) {}
+
+  @Get('open-documents')
+  @ApiOperation({ summary: 'Unpaid invoices or bills that a bank statement line can be matched to' })
+  async openDocuments(
+    @Req() req: any,
+    @Query('kind') kind: string,
+    @Query('search') search?: string,
+    @Query('limit') limit?: string,
+  ) {
+    if (kind !== 'invoice' && kind !== 'bill') throw new BadRequestException('kind must be invoice or bill');
+    const entityId = getEffectiveEntityId(req) as string;
+    const data = await this.statementPayments.openDocuments(entityId, kind, search ?? '', Number(limit) || 50);
+    return { data, message: 'Open documents retrieved', statusCode: 200 };
+  }
+
+  @Post('statement-payments')
+  @ApiOperation({ summary: 'Record bank statement lines as payments against invoices or bills (idempotent per import)' })
+  async recordStatementPayments(@Body() dto: StatementPaymentsDto, @Req() req: any) {
+    const entityId = getEffectiveEntityId(req) as string;
+    const groupId = getEffectiveGroupId(req) as string;
+    const data = await this.statementPayments.record(dto, entityId, groupId);
+    return { data, message: 'Statement payments recorded', statusCode: 201 };
+  }
 
   @Post('accounts')
   @ApiOperation({

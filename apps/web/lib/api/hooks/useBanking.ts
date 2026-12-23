@@ -207,3 +207,28 @@ export const useBankingStats = () => {
     refetchOnWindowFocus: false,
   });
 };
+
+export const useOpenDocuments = (kind: "invoice" | "bill", search: string, enabled: boolean) =>
+  useQuery({
+    queryKey: ["banking", "open-documents", kind, search],
+    queryFn: () => bankingService.getOpenDocuments(kind, search),
+    enabled,
+    staleTime: 15 * 1000,
+  });
+
+export const useRecordStatementPayments = () => {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: bankingService.recordStatementPayments,
+    // never auto-retry: the server is idempotent per import, but the user decides when to resend
+    retry: false,
+    onSuccess: () => {
+      for (const k of ["invoices", "invoice", "bills", "payments-received", "payment-made", "account-transactions", "accounts", "banking"]) {
+        queryClient.invalidateQueries({ queryKey: [k] });
+      }
+    },
+    onError: (error) => {
+      toast.error(error instanceof Error ? error.message : "Could not record the payments");
+    },
+  });
+};

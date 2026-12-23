@@ -1,5 +1,6 @@
 import { Module, forwardRef } from '@nestjs/common';
 import { BankingService } from './banking.service';
+import { StatementPaymentsService } from './statement-payments.service';
 import { BankingController } from './banking.controller';
 import { PrismaModule } from '../prisma/prisma.module';
 import { AccountModule } from '../accounts/account/account.module';
@@ -19,7 +20,7 @@ import { EmailService } from '@/email/email.service';
   // required here because SubscriptionService, provided locally in this module,
   // depends on BullmqService.
   imports: [PrismaModule, AccountModule, forwardRef(() => BullmqModule)],
-  providers: [BankingService, AuthService, MenuService, SubscriptionService, CacheService, PubsubService, EmailService],
+  providers: [BankingService, StatementPaymentsService, AuthService, MenuService, SubscriptionService, CacheService, PubsubService, EmailService],
   controllers: [BankingController],
 })
 export class BankingModule {}

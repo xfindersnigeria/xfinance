@@ -212,3 +212,50 @@ export interface BankingStats {
 
 export const getBankingStats = async (): Promise<BankingStats> =>
   apiClient("analytics/banking-summary", { method: "GET" });
+
+// ── Bank statement lines that settle invoices / bills ───────────────────────────
+
+export interface OpenDocument {
+  id: string;
+  number: string;
+  party: string;
+  date: string;
+  dueDate: string;
+  total: number;
+  paid: number;
+  outstanding: number;
+  status: string;
+}
+
+export const getOpenDocuments = async (kind: "invoice" | "bill", search = ""): Promise<OpenDocument[]> => {
+  const q = new URLSearchParams({ kind, limit: "100" });
+  if (search.trim()) q.set("search", search.trim());
+  const res: any = await apiClient(`banking/open-documents?${q.toString()}`, { method: "GET" });
+  return (res?.data ?? res ?? []) as OpenDocument[];
+};
+
+export interface StatementPaymentRow {
+  key: string;
+  kind: "invoice" | "bill";
+  date: string;
+  reference?: string;
+  description?: string;
+  /** The bank statement line's amount */
+  amount: number;
+  allocations: { documentId: string; amount: number }[];
+}
+
+export const recordStatementPayments = async (payload: {
+  importId: string;
+  accountId: string;
+  rows: StatementPaymentRow[];
+}) => {
+  const res: any = await apiClient("banking/statement-payments", { method: "POST", body: JSON.stringify(payload) });
+  return (res?.data?.imported !== undefined ? res.data : res) as {
+    importId: string;
+    imported: number;
+    alreadyImported: number;
+    failed: { row: string; message: string }[];
+    importedKeys: string[];
+  };
+};

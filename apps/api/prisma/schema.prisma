@@ -307,7 +307,7 @@ model PaymentMade {
   billId           String?
   bill             Bills?               @relation(fields: [billId], references: [id], onDelete: SetNull)
   paymentDate      DateTime
-  amount           Int
+  amount           Float
   paymentMethod    PaymentMethod
   entityId         String
   groupId          String // denormalized — extraction handle
@@ -371,7 +371,7 @@ model PaymentReceived {
   id               String               @id @default(cuid())
   paymentNumber    String
   invoiceId        String
-  amount           Int
+  amount           Float
   total            Int
   currency         String
   paidAt           DateTime

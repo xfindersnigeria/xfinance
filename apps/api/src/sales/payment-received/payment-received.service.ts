@@ -206,7 +206,7 @@ export class PaymentReceivedService {
 
       const totalPaid = payments.reduce((sum, p) => sum + p.amount, 0);
 
-      if (totalPaid >= invoice.total) {
+      if (totalPaid >= invoice.total - 0.004) {
         // Full payment received
         await this.prisma.invoice.update({
           where: { id: invoiceId },

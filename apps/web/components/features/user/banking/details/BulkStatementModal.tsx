@@ -20,6 +20,8 @@ import {
 import { analyzeStatement, type StatementAnalysis, type StatementRow } from "@/lib/import/statementTable";
 import { useAiEnabled } from "@/lib/api/hooks/useAi";
 import { useAccount } from "@/lib/api/hooks/useAccounts";
+import { useRecordStatementPayments } from "@/lib/api/hooks/useBanking";
+import MatchDocumentDialog, { type Allocation } from "./MatchDocumentDialog";
 import { AiPdfNotice } from "@/components/local/shared/AiPdfNotice";
 import { useAccounts, useBulkImportOwnerEntries } from "@/lib/api/hooks/useAccounts";
 import { useBulkImportExpenses } from "@/lib/api/hooks/usePurchases";
@@ -37,6 +39,8 @@ interface Line extends StatementRow {
   accountId: string;
   /** Owner contribution (money in) or owner drawing (money out): a plain equity journal, not income or expense */
   owner?: boolean;
+  /** Money in that settles invoices / money out that settles bills (one payment per document) */
+  pay?: { kind: "invoice" | "bill"; allocations: Allocation[] };
   suggestion?: AccountSuggestion;
   /** The account was filled in from a confident suggestion (shown as a badge until the user changes it) */
   autoFilled?: boolean;
@@ -70,7 +74,8 @@ export default function BulkStatementModal({ open, onOpenChange, accountId, acco
   const [usedAi, setUsedAi] = useState(false);
   const [lines, setLines] = useState<Line[]>([]);
   const [importId, setImportId] = useState(() => newImportId());
-  const [result, setResult] = useState<{ income: number; expense: number; owner: number } | null>(null);
+  const [result, setResult] = useState<{ income: number; expense: number; owner: number; matched: number } | null>(null);
+  const [matchingKey, setMatchingKey] = useState<string | null>(null);
 
   const { data: expenseData } = useAccounts({ type: "Expenses" });
   const { data: revenueData } = useAccounts({ type: "Revenue" });
@@ -88,6 +93,7 @@ export default function BulkStatementModal({ open, onOpenChange, accountId, acco
   const importExpenses = useBulkImportExpenses();
   const importReceipts = useBulkImportReceipts();
   const importOwner = useBulkImportOwnerEntries();
+  const recordPayments = useRecordStatementPayments();
 
   // Work in progress is autosaved, so the review can be paused at any point (closing, refreshing,
   // switching entity) and picked up later with every choice intact. Only a clean import clears it.
@@ -206,29 +212,48 @@ export default function BulkStatementModal({ open, onOpenChange, accountId, acco
   const patch = (key: string, p: Partial<Line>) =>
     setLines((prev) => prev.map((l) => (l.key === key ? { ...l, ...p } : l)));
 
-  type RowType = "in" | "out" | "contribution" | "drawing";
+  type RowType = "in" | "out" | "contribution" | "drawing" | "invoice" | "bill";
   const typeOf = (l: Line): RowType | "" =>
-    !l.direction ? "" : l.owner ? (l.direction === "in" ? "contribution" : "drawing") : l.direction;
+    !l.direction ? "" : l.pay ? l.pay.kind : l.owner ? (l.direction === "in" ? "contribution" : "drawing") : l.direction;
+  const round2 = (n: number) => Math.round((n + Number.EPSILON) * 100) / 100;
+  const allocatedOf = (l: Line) => round2((l.pay?.allocations ?? []).reduce((s, a) => s + a.amount, 0));
+  const restOf = (l: Line) => (l.pay ? round2(l.amount - allocatedOf(l)) : 0);
 
   function changeType(l: Line, t: RowType) {
     if (t === typeOf(l)) return;
-    const dir: "in" | "out" = t === "in" || t === "contribution" ? "in" : "out";
+    const dir: "in" | "out" = t === "in" || t === "contribution" || t === "invoice" ? "in" : "out";
     const owner = t === "contribution" || t === "drawing";
+    const pay = t === "invoice" || t === "bill" ? { kind: t, allocations: [] as Allocation[] } : undefined;
     // The old account belonged to another kind of transaction
-    const next: Line = { ...l, direction: dir, owner, include: true, accountId: "", suggestion: undefined, autoFilled: false };
+    const next: Line = { ...l, direction: dir, owner, pay, include: true, accountId: "", suggestion: undefined, autoFilled: false };
     setLines((prev) => prev.map((x) => (x.key === l.key ? next : x)));
-    if (!owner) void suggestFor([next]);
+    if (pay) setMatchingKey(l.key);
+    else if (!owner) void suggestFor([next]);
   }
 
   const chosen = lines.filter((l) => l.include && l.direction);
-  const incomes = chosen.filter((l) => l.direction === "in" && !l.owner);
-  const expenses = chosen.filter((l) => l.direction === "out" && !l.owner);
+  const matched = chosen.filter((l) => l.pay);
+  const incomes = chosen.filter((l) => l.direction === "in" && !l.owner && !l.pay);
+  const expenses = chosen.filter((l) => l.direction === "out" && !l.owner && !l.pay);
   const owners = chosen.filter((l) => l.owner);
-  const needAccount = [...expenses, ...owners].filter((l) => !l.accountId).length;
+  const unmatched = matched.filter((l) => (l.pay?.allocations.length ?? 0) === 0).length;
+  // Part of a line can be left over after matching: it is booked as income/expense and needs an account (income may use the default)
+  const leftoverNeedsAccount = matched.filter((l) => restOf(l) > 0.004 && l.direction === "out" && !l.accountId);
+  const needAccount = [...expenses, ...owners].filter((l) => !l.accountId).length + leftoverNeedsAccount.length;
   const toReview = chosen.filter((l) => !l.accountId && l.suggestion?.accountId).length;
   const sum = (ls: Line[]) => ls.reduce((s, l) => s + l.amount, 0);
-  const canImport = chosen.length > 0 && needAccount === 0 && !chosen.some((l) => l.error);
+  const canImport = chosen.length > 0 && needAccount === 0 && unmatched === 0 && !chosen.some((l) => l.error);
   const left = lines.filter((l) => !l.include).length;
+
+  const reservedFor = (key: string): Record<string, number> => {
+    const out: Record<string, number> = {};
+    lines.forEach((x) => {
+      if (x.key === key || !x.include) return;
+      x.pay?.allocations.forEach((a) => { out[a.documentId] = round2((out[a.documentId] ?? 0) + a.amount); });
+    });
+    return out;
+  };
+  const matching = lines.find((l) => l.key === matchingKey);
 
   function setAccountForAll(id: string, group: "in" | "out" | "owner") {
     const inGroup = (l: Line) => (group === "owner" ? !!l.owner && !!l.direction : !l.owner && l.direction === group);
@@ -242,39 +267,84 @@ export default function BulkStatementModal({ open, onOpenChange, accountId, acco
     let incomeDone = 0;
     let expenseDone = 0;
     let ownerDone = 0;
+    let matchedDone = 0;
+    const REST = "~rest";
+    const baseKey = (k: string) => (k.endsWith(REST) ? k.slice(0, -REST.length) : k);
+    const paymentDone = new Set<string>();
+    // What is left of a matched line after its allocations is booked as income / expense
+    const restIncomes = matched.filter((l) => l.direction === "in" && restOf(l) > 0.004);
+    const restExpenses = matched.filter((l) => l.direction === "out" && restOf(l) > 0.004);
     try {
-      if (incomes.length) {
+      if (matched.length) {
+        const r = await recordPayments.mutateAsync({
+          importId: `${importId}p`,
+          accountId,
+          rows: matched.map((l) => ({
+            key: l.key,
+            kind: l.pay!.kind,
+            date: l.date,
+            reference: l.reference || undefined,
+            description: l.description,
+            amount: l.amount,
+            allocations: l.pay!.allocations.map((a) => ({ documentId: a.documentId, amount: a.amount })),
+          })),
+        });
+        r.failed.forEach((f) => failures.set(f.row, f.message));
+        r.importedKeys.filter((k) => !failures.has(k)).forEach((k) => paymentDone.add(k));
+        matchedDone = r.imported + r.alreadyImported;
+      }
+      if (incomes.length || restIncomes.length) {
         const r: BulkResult = await importReceipts.mutateAsync({
           importId: `${importId}i`,
           depositTo: accountId,
-          items: incomes.map((l) => ({
-            key: l.key,
-            date: l.date,
-            description: l.description,
-            amount: l.amount,
-            reference: l.reference || undefined,
-            incomeAccountId: l.accountId || undefined,
-          })),
+          items: [
+            ...incomes.map((l) => ({
+              key: l.key,
+              date: l.date,
+              description: l.description,
+              amount: l.amount,
+              reference: l.reference || undefined,
+              incomeAccountId: l.accountId || undefined,
+            })),
+            ...restIncomes.map((l) => ({
+              key: l.key + REST,
+              date: l.date,
+              description: l.description,
+              amount: restOf(l),
+              reference: l.reference || undefined,
+              incomeAccountId: l.accountId || undefined,
+            })),
+          ],
         } as any);
-        r.failed.forEach((f) => failures.set(f.row, f.message));
-        r.importedKeys.filter((k) => !failures.has(k)).forEach((k) => done.add(k));
+        r.failed.forEach((f) => failures.set(baseKey(f.row), f.message));
+        r.importedKeys.filter((k) => !failures.has(baseKey(k))).forEach((k) => done.add(k));
         incomeDone = r.imported + r.alreadyImported;
       }
-      if (expenses.length) {
+      if (expenses.length || restExpenses.length) {
         const r: BulkResult = await importExpenses.mutateAsync({
           importId: `${importId}e`,
           paymentAccountId: accountId,
-          items: expenses.map((l) => ({
-            key: l.key,
-            date: l.date,
-            description: l.description,
-            amount: l.amount,
-            reference: l.reference || undefined,
-            expenseAccountId: l.accountId,
-          })),
+          items: [
+            ...expenses.map((l) => ({
+              key: l.key,
+              date: l.date,
+              description: l.description,
+              amount: l.amount,
+              reference: l.reference || undefined,
+              expenseAccountId: l.accountId,
+            })),
+            ...restExpenses.map((l) => ({
+              key: l.key + REST,
+              date: l.date,
+              description: l.description,
+              amount: restOf(l),
+              reference: l.reference || undefined,
+              expenseAccountId: l.accountId,
+            })),
+          ],
         } as any);
-        r.failed.forEach((f) => failures.set(f.row, f.message));
-        r.importedKeys.filter((k) => !failures.has(k)).forEach((k) => done.add(k));
+        r.failed.forEach((f) => failures.set(baseKey(f.row), f.message));
+        r.importedKeys.filter((k) => !failures.has(baseKey(k))).forEach((k) => done.add(k));
         expenseDone = r.imported + r.alreadyImported;
       }
       if (owners.length) {
@@ -297,19 +367,25 @@ export default function BulkStatementModal({ open, onOpenChange, accountId, acco
     } catch {
       // The hook shows the error. Anything already saved is skipped next time (same import id),
       // and the review stays as it is in the draft.
-      if (done.size) setLines((prev) => prev.filter((l) => !done.has(l.key)));
+      const finished = (l: Line) =>
+        done.has(l.key) || (!!l.pay && paymentDone.has(l.key) && (restOf(l) <= 0.004 || done.has(l.key + REST)));
+      if (lines.some(finished)) setLines((prev) => prev.filter((l) => !finished(l)));
       return;
     }
+    // A matched line is finished once its payments are in and any leftover is booked too
+    matched.forEach((l) => {
+      if (paymentDone.has(l.key) && !failures.has(l.key) && (restOf(l) <= 0.004 || done.has(l.key + REST))) done.add(l.key);
+    });
     const remaining = lines
       .filter((l) => !done.has(l.key))
       .map((l) => ({ ...l, error: failures.get(l.key) ?? l.error }));
     setLines(remaining);
     if (!remaining.some((l) => l.include && l.direction)) {
       await discardDraft();
-      setResult({ income: incomeDone, expense: expenseDone, owner: ownerDone });
+      setResult({ income: incomeDone, expense: expenseDone, owner: ownerDone, matched: matchedDone });
       setStep("done");
     } else {
-      toast.warning(`${incomeDone + expenseDone + ownerDone} imported - ${failures.size} row(s) need fixing`);
+      toast.warning(`${incomeDone + expenseDone + ownerDone + matchedDone} imported - ${failures.size} row(s) need fixing`);
     }
   }
 
@@ -516,13 +592,36 @@ export default function BulkStatementModal({ open, onOpenChange, accountId, acco
                             <SelectContent>
                               <SelectItem value="in">Income</SelectItem>
                               <SelectItem value="out">Expense</SelectItem>
+                              <SelectItem value="invoice">Invoice payment (money in)</SelectItem>
+                              <SelectItem value="bill">Bill payment (money out)</SelectItem>
                               <SelectItem value="contribution">Owner contribution</SelectItem>
                               <SelectItem value="drawing">Owner drawing</SelectItem>
                             </SelectContent>
                           </Select>
                         </td>
                         <td className="p-2 space-y-1">
-                          {l.direction && (
+                          {l.pay && (
+                            <div className="space-y-1">
+                              {l.pay.allocations.length === 0 ? (
+                                <p className="text-xs text-amber-700">Not matched yet - pick the {l.pay.kind}s this settles</p>
+                              ) : (
+                                l.pay.allocations.map((a) => (
+                                  <p key={a.documentId} className="text-xs text-green-800">
+                                    {a.number} · {a.party} · {fmtAmount(a.amount, sym)}
+                                  </p>
+                                ))
+                              )}
+                              <Button type="button" size="sm" variant="outline" onClick={() => setMatchingKey(l.key)}>
+                                {l.pay.allocations.length ? `Change ${l.pay.kind}s` : `Match ${l.pay.kind}s`}
+                              </Button>
+                              {l.pay.allocations.length > 0 && restOf(l) > 0.004 && (
+                                <p className="text-xs text-gray-600">
+                                  {fmtAmount(restOf(l), sym)} not matched is booked as {l.direction === "out" ? "an expense" : "income"}:
+                                </p>
+                              )}
+                            </div>
+                          )}
+                          {l.direction && (!l.pay || (l.pay.allocations.length > 0 && restOf(l) > 0.004)) && (
                             <SearchableCombobox
                               options={optionsFor(l)}
                               value={l.accountId}
@@ -559,6 +658,8 @@ export default function BulkStatementModal({ open, onOpenChange, accountId, acco
             <div className="flex flex-wrap items-center justify-between gap-3">
               <p className="text-sm text-gray-600">
                 {incomes.length} income ({fmtAmount(sum(incomes), sym)}) · {expenses.length} expense ({fmtAmount(sum(expenses), sym)})
+                {matched.length > 0 ? ` · ${matched.length} matched to invoices/bills (${fmtAmount(sum(matched), sym)})` : ""}
+                {unmatched > 0 ? ` · ${unmatched} matched row(s) have no invoice/bill picked` : ""}
                 {owners.length > 0 ? ` · ${owners.length} owner (${fmtAmount(sum(owners), sym)})` : ""}
                 {left > 0 ? ` · ${left} left out` : ""}
                 {needAccount > 0 ? ` · ${needAccount} expense or owner row(s) need an account` : ""}
@@ -570,22 +671,35 @@ export default function BulkStatementModal({ open, onOpenChange, accountId, acco
                   <Save className="w-4 h-4" /> Save and continue later
                 </Button>
                 <Button
-                  disabled={!canImport || importExpenses.isPending || importReceipts.isPending || importOwner.isPending}
+                  disabled={!canImport || importExpenses.isPending || importReceipts.isPending || importOwner.isPending || recordPayments.isPending}
                   onClick={handleImport}
                 >
-                  {importExpenses.isPending || importReceipts.isPending || importOwner.isPending ? "Importing..." : `Import ${chosen.length} transaction${chosen.length !== 1 ? "s" : ""}`}
+                  {importExpenses.isPending || importReceipts.isPending || importOwner.isPending || recordPayments.isPending ? "Importing..." : `Import ${chosen.length} transaction${chosen.length !== 1 ? "s" : ""}`}
                 </Button>
               </div>
             </div>
           </div>
         )}
 
+        {matching?.pay && (
+          <MatchDocumentDialog
+            open={!!matchingKey}
+            onOpenChange={(o) => !o && setMatchingKey(null)}
+            kind={matching.pay.kind}
+            rowAmount={matching.amount}
+            rowDescription={matching.description}
+            initial={matching.pay.allocations}
+            reserved={reservedFor(matching.key)}
+            onSave={(allocations) => patch(matching.key, { pay: { kind: matching.pay!.kind, allocations } })}
+          />
+        )}
+
         {step === "done" && result && (
           <div className="text-center space-y-3 py-6">
             <CheckCircle2 className="w-10 h-10 mx-auto text-green-600" />
             <p className="font-medium">
-              Imported {result.income} income, {result.expense} expense and {result.owner} owner transaction
-              {result.income + result.expense + result.owner !== 1 ? "s" : ""}.
+              Imported {result.income} income, {result.expense} expense, {result.owner} owner and {result.matched} invoice/bill payment
+              {result.income + result.expense + result.owner + result.matched !== 1 ? "s" : ""}.
             </p>
             <Button onClick={() => handleClose(false)}>Close</Button>
           </div>

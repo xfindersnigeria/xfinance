@@ -2253,7 +2253,7 @@ export class BullmqProcessor extends WorkerHost {
 
             // Determine new bill status
             let newBillStatus: string;
-            if (totalPaid >= bill.total) {
+            if (totalPaid >= bill.total - 0.004) {
               newBillStatus = 'paid';
             } else if (totalPaid > 0) {
               newBillStatus = 'partial';
