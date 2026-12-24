@@ -17,6 +17,8 @@ interface EntityContext {
   name: string;
   email: string | null;
   phone: string | null;
+  /** Street, city, state, country — one line for documents */
+  address: string | null;
   logoUrl: string | null;
   primaryColor: string | null;
   currency: string;
@@ -83,6 +85,10 @@ export class DocumentEmailService {
         name: true,
         email: true,
         phoneNumber: true,
+        address: true,
+        city: true,
+        state: true,
+        country: true,
         logo: true,
         currency: true,
         emailSettings: true,
@@ -102,6 +108,7 @@ export class DocumentEmailService {
       name: entity.name,
       email: es?.fromEmail || entity.email,
       phone: entity.phoneNumber,
+      address: [entity.address, entity.city, entity.state, entity.country].filter(Boolean).join(', ') || null,
       logoUrl: (entity.logo as any)?.secureUrl || customization?.logoUrl || null,
       primaryColor: customization?.primaryColor ?? null,
       currency: settings?.baseCurrency || entity.currency || 'NGN',
@@ -414,14 +421,21 @@ export class DocumentEmailService {
     let opening = 0;
     let charges = 0;
     let payments = 0;
-    const rows: Array<{ date: Date; description: string; charge: number; payment: number }> = [];
+    const rows: Array<{ date: Date; description: string; type: string; details: string; charge: number; payment: number }> = [];
     const outstanding: Array<{ invoiceNumber: string; dueDate: Date; balance: number }> = [];
 
     for (const inv of invoices) {
       if (inv.invoiceDate < periodStart) opening += inv.total;
       else {
         charges += inv.total;
-        rows.push({ date: inv.invoiceDate, description: `Invoice ${inv.invoiceNumber}`, charge: inv.total, payment: 0 });
+        rows.push({
+          date: inv.invoiceDate,
+          description: `Invoice ${inv.invoiceNumber}`,
+          type: 'Invoice',
+          details: `${inv.invoiceNumber} - due on ${this.date(inv.dueDate)}`,
+          charge: inv.total,
+          payment: 0,
+        });
       }
       let paidToEnd = 0;
       for (const p of inv.paymentReceived) {
@@ -433,6 +447,8 @@ export class DocumentEmailService {
           rows.push({
             date: p.paidAt,
             description: `Payment ${p.paymentNumber} — Invoice ${inv.invoiceNumber}`,
+            type: 'Payment Received',
+            details: `${p.paymentNumber} for ${inv.invoiceNumber}${p.paymentMethod ? ` (${p.paymentMethod})` : ''}`,
             charge: 0,
             payment: p.amount,
           });
@@ -450,7 +466,7 @@ export class DocumentEmailService {
 
   /** The statement PDF (same one that is emailed), for any date range */
   async renderStatementPdf(
-    customer: { id: string; name: string; email: string | null },
+    customer: { id: string; name: string; email: string | null; address?: string | null; city?: string | null; state?: string | null },
     ctx: EntityContext,
     periodStart: Date,
     periodEnd: Date,
@@ -461,20 +477,24 @@ export class DocumentEmailService {
     return this.pdfService.generate('statement', {
       entity: { name: ctx.name, logo: ctx.logoUrl ? { secureUrl: ctx.logoUrl } : null },
       primaryColor: ctx.primaryColor ?? '#4152B6',
+      entityInfo: { address: ctx.address, email: ctx.email, phone: ctx.phone },
       customer,
       period: `${this.date(periodStart)} – ${this.date(periodEnd)}`,
       summary: [
         { label: 'Opening Balance', value: m(statement.opening) },
-        { label: 'Total Charges', value: m(statement.charges) },
-        { label: 'Total Payments', value: m(statement.payments) },
-        { label: 'Closing Balance', value: m(statement.closing) },
+        { label: 'Invoiced Amount', value: m(statement.charges) },
+        { label: 'Amount Received', value: m(statement.payments) },
+        { label: 'Balance Due', value: m(statement.closing) },
       ],
       openingRow: { date: this.date(periodStart), balance: m(statement.opening) },
+      closing: m(statement.closing),
       rows: statement.rows.map((r) => {
         running += r.charge - r.payment;
         return {
           date: this.date(r.date),
           description: r.description,
+          type: r.type,
+          details: r.details,
           charge: r.charge ? m(r.charge) : '',
           payment: r.payment ? m(r.payment) : '',
           balance: m(running),
@@ -496,7 +516,7 @@ export class DocumentEmailService {
   async customerStatement(customerId: string, entityId: string, from: Date, to: Date) {
     const customer = await this.prisma.customer.findFirst({
       where: { id: customerId, entityId },
-      select: { id: true, name: true, email: true, companyName: true },
+      select: { id: true, name: true, email: true, companyName: true, address: true, city: true, state: true },
     });
     if (!customer) throw new NotFoundException('Customer not found');
     const ctx = await this.entityContext(entityId);

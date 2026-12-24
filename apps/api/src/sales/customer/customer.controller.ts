@@ -70,12 +70,12 @@ export class CustomerController {
     let running = statement.opening;
     const rows = statement.rows.map((r) => {
       running = r2(running + r.charge - r.payment);
-      return { date: r.date, description: r.description, charge: r2(r.charge), payment: r2(r.payment), balance: running };
+      return { date: r.date, description: r.description, type: r.type, details: r.details, charge: r2(r.charge), payment: r2(r.payment), balance: running };
     });
     return {
       data: {
         customer,
-        entity: { name: ctx.name, email: ctx.email, phone: ctx.phone },
+        entity: { name: ctx.name, email: ctx.email, phone: ctx.phone, address: ctx.address, logoUrl: ctx.logoUrl },
         currency: ctx.currency,
         from: start.toISOString().slice(0, 10),
         to: end.toISOString().slice(0, 10),

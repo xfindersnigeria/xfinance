@@ -332,8 +332,8 @@ export const deleteItem = async (id: string) => {
 
 // Customer statement (invoices + payments in a date range, with running balance)
 export interface CustomerStatement {
-  customer: { id: string; name: string; email: string | null; companyName: string | null };
-  entity: { name: string; email: string | null; phone: string | null };
+  customer: { id: string; name: string; email: string | null; companyName: string | null; address?: string | null; city?: string | null; state?: string | null };
+  entity: { name: string; email: string | null; phone: string | null; address?: string | null; logoUrl?: string | null };
   currency: string;
   from: string;
   to: string;
@@ -341,7 +341,7 @@ export interface CustomerStatement {
   charges: number;
   payments: number;
   closing: number;
-  rows: { date: string; description: string; charge: number; payment: number; balance: number }[];
+  rows: { date: string; description: string; type: string; details: string; charge: number; payment: number; balance: number }[];
   outstanding: { invoiceNumber: string; dueDate: string; balance: number }[];
 }
 

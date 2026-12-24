@@ -1,87 +1,87 @@
 <style>
 * { box-sizing: border-box; margin: 0; padding: 0; }
-body { font-family: Arial, sans-serif; font-size: 10px; color: #333; background: #fff; }
-.container { margin: 0 auto; padding: 20px 24px; }
-.header { display: flex; justify-content: space-between; align-items: flex-start; border-bottom: 3px solid var(--primary); padding-bottom: 12px; margin-bottom: 16px; }
-.org { font-size: 13px; font-weight: 700; color: var(--primary); }
-.title { font-size: 17px; font-weight: bold; color: #1e293b; margin-top: 2px; }
-.subtitle { color: #64748b; font-size: 10px; margin-top: 3px; }
-.to { margin-bottom: 14px; }
-.to-label { font-size: 9px; color: #94a3b8; margin-bottom: 2px; }
-.to-name { font-size: 12px; font-weight: 600; color: #1e293b; }
-.summary { display: flex; flex-wrap: wrap; gap: 10px; margin-bottom: 16px; }
-.summary-box { flex: 1 1 120px; background: #f8fafc; border-radius: 6px; padding: 8px 10px; }
-.summary-label { font-size: 9px; color: #94a3b8; margin-bottom: 3px; }
-.summary-value { font-size: 12px; font-weight: 600; color: #1e293b; }
-.section { margin-bottom: 16px; }
-.section-title { font-size: 11px; font-weight: 700; color: #1e293b; margin-bottom: 6px; }
+body { font-family: Arial, sans-serif; font-size: 10px; color: #222; background: #fff; }
+.container { margin: 0 auto; padding: 24px 28px; }
+.top { display: flex; justify-content: space-between; align-items: flex-start; margin-bottom: 22px; }
+.logo { height: 44px; max-width: 120px; object-fit: contain; }
+.org { text-align: right; line-height: 1.5; }
+.org .name { font-size: 13px; font-weight: 700; color: var(--primary); }
+.org div { color: #444; }
+.mid { display: flex; justify-content: space-between; align-items: flex-start; margin-bottom: 24px; }
+.to .label { font-weight: 700; margin-bottom: 3px; }
+.to .name { color: var(--primary); font-size: 12px; font-weight: 600; }
+.to div { line-height: 1.5; color: #444; }
+.right { width: 46%; }
+.title { font-size: 20px; font-weight: 700; text-align: right; color: #111; }
+.period { text-align: right; color: #444; padding: 4px 0 6px; border-bottom: 2px solid #222; margin-bottom: 14px; }
+.sum-head { background: #e5e7eb; font-weight: 700; padding: 6px 8px; font-size: 11px; }
+.sum-row { display: flex; justify-content: space-between; padding: 5px 8px; }
+.sum-row.last { border-top: 1.5px solid #222; margin-top: 3px; padding-top: 7px; }
 table { width: 100%; border-collapse: collapse; font-size: 9.5px; }
 thead { display: table-header-group; }
-thead tr { background: #f1f5f9; }
-th { padding: 6px 7px; text-align: left; font-size: 9px; color: #64748b; font-weight: 600; }
-td { padding: 5px 7px; border-bottom: 1px solid #e2e8f0; vertical-align: top; }
+thead tr { background: #2b2b2b; color: #fff; }
+th { padding: 7px 8px; text-align: left; font-weight: 700; }
+td { padding: 7px 8px; border-bottom: 1px solid #e5e7eb; vertical-align: top; }
 tr { page-break-inside: avoid; }
 .num { text-align: right; white-space: nowrap; }
-.row-muted td { color: #64748b; font-style: italic; }
-.footer { text-align: center; margin-top: 16px; font-size: 8.5px; color: #94a3b8; border-top: 1px solid #e2e8f0; padding-top: 8px; }
+.total-row td { border-bottom: none; font-weight: 700; padding-top: 10px; }
+.section-title { font-weight: 700; font-size: 11px; margin: 20px 0 6px; }
+.out thead tr { background: #f1f5f9; color: #475569; }
+.footer { text-align: center; margin-top: 22px; font-size: 8.5px; color: #94a3b8; border-top: 1px solid #e5e7eb; padding-top: 8px; }
 </style>
 
 <div class="container">
-  <div class="header">
-    <div style="display:flex;align-items:flex-start;gap:10px;">
-      {{#if entity.logo.base64}}
-        <img src="{{entity.logo.base64}}" alt="Logo" style="height:40px;width:40px;object-fit:contain;border-radius:6px;" />
-      {{/if}}
-      <div>
-        <div class="org">{{entity.name}}</div>
-        <div class="title">Statement of Account</div>
-        <div class="subtitle">{{period}}</div>
-      </div>
-    </div>
-    <div style="text-align:right">
-      <div class="subtitle">Generated: {{formatDate generatedAt}}</div>
+  <div class="top">
+    <div>{{#if entity.logo.base64}}<img class="logo" src="{{entity.logo.base64}}" alt="Logo" />{{/if}}</div>
+    <div class="org">
+      <div class="name">{{entity.name}}</div>
+      {{#if entityInfo.address}}<div>{{entityInfo.address}}</div>{{/if}}
+      {{#if entityInfo.email}}<div>{{entityInfo.email}}</div>{{/if}}
+      {{#if entityInfo.phone}}<div>{{entityInfo.phone}}</div>{{/if}}
     </div>
   </div>
 
-  <div class="to">
-    <div class="to-label">Statement for</div>
-    <div class="to-name">{{customer.name}}</div>
-    <div class="subtitle">{{customer.email}}</div>
+  <div class="mid">
+    <div class="to">
+      <div class="label">To</div>
+      <div class="name">{{customer.name}}</div>
+      {{#if customer.address}}<div>{{customer.address}}</div>{{/if}}
+      {{#if customer.city}}<div>{{customer.city}}{{#if customer.state}}, {{customer.state}}{{/if}}</div>{{/if}}
+      {{#if customer.email}}<div>{{customer.email}}</div>{{/if}}
+    </div>
+    <div class="right">
+      <div class="title">Statement of Accounts</div>
+      <div class="period">{{period}}</div>
+      <div class="sum-head">Account Summary</div>
+      {{#each summary}}
+        <div class="sum-row{{#if @last}} last{{/if}}"><span>{{label}}</span><span>{{value}}</span></div>
+      {{/each}}
+    </div>
   </div>
 
-  <div class="summary">
-    {{#each summary}}
-      <div class="summary-box"><div class="summary-label">{{label}}</div><div class="summary-value">{{value}}</div></div>
-    {{/each}}
-  </div>
-
-  <div class="section">
-    <div class="section-title">Transactions</div>
-    <table>
-      <thead>
-        <tr><th>Date</th><th>Description</th><th class="num">Charges</th><th class="num">Payments</th><th class="num">Balance</th></tr>
-      </thead>
-      <tbody>
-        <tr class="row-muted"><td>{{openingRow.date}}</td><td>Opening balance</td><td></td><td></td><td class="num">{{openingRow.balance}}</td></tr>
-        {{#each rows}}
-        <tr><td>{{date}}</td><td>{{description}}</td><td class="num">{{charge}}</td><td class="num">{{payment}}</td><td class="num">{{balance}}</td></tr>
-        {{/each}}
-      </tbody>
-    </table>
-  </div>
+  <table>
+    <thead>
+      <tr><th>Date</th><th>Transactions</th><th>Details</th><th class="num">Amount</th><th class="num">Payments</th><th class="num">Balance</th></tr>
+    </thead>
+    <tbody>
+      <tr><td>{{openingRow.date}}</td><td>***Opening Balance***</td><td></td><td class="num">{{openingRow.balance}}</td><td></td><td class="num">{{openingRow.balance}}</td></tr>
+      {{#each rows}}
+      <tr><td>{{date}}</td><td>{{type}}</td><td>{{details}}</td><td class="num">{{charge}}</td><td class="num">{{payment}}</td><td class="num">{{balance}}</td></tr>
+      {{/each}}
+      <tr class="total-row"><td colspan="5" class="num">Balance Due</td><td class="num">{{closing}}</td></tr>
+    </tbody>
+  </table>
 
   {{#if outstanding.length}}
-  <div class="section">
-    <div class="section-title">Outstanding invoices</div>
-    <table>
-      <thead><tr><th>Invoice</th><th>Due date</th><th class="num">Balance</th></tr></thead>
-      <tbody>
-        {{#each outstanding}}
-        <tr><td>{{invoiceNumber}}</td><td>{{dueDate}}</td><td class="num">{{balance}}</td></tr>
-        {{/each}}
-      </tbody>
-    </table>
-  </div>
+  <div class="section-title">Outstanding invoices</div>
+  <table class="out">
+    <thead><tr><th>Invoice</th><th>Due date</th><th class="num">Balance</th></tr></thead>
+    <tbody>
+      {{#each outstanding}}
+      <tr><td>{{invoiceNumber}}</td><td>{{dueDate}}</td><td class="num">{{balance}}</td></tr>
+      {{/each}}
+    </tbody>
+  </table>
   {{/if}}
 
   <div class="footer">System generated statement</div>
