@@ -102,7 +102,7 @@ export default function PaymentReceivedActions({
             <DropdownMenuItem
               onSelect={(e) => {
                 e.preventDefault();
-                router.push(`/sales/invoices/${row.invoiceId}`);
+                router.push(`/income/invoices/${row.invoiceId}`);
               }}
             >
               <FileText className="size-4 mr-2" /> View Invoice

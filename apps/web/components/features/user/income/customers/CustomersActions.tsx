@@ -63,7 +63,7 @@ export default function CustomersActions({ row }: { row: any }) {
           <DropdownMenuItem
             onSelect={(e) => {
               e.preventDefault();
-              router.push(`/sales/customers/${row.id}`);
+              router.push(`/income/customers/${row.id}`);
             }}
           >
             <Eye className="size-4 mr-2" /> View details
@@ -87,7 +87,7 @@ export default function CustomersActions({ row }: { row: any }) {
           <DropdownMenuItem
             onSelect={(e) => {
               e.preventDefault();
-              router.push(`/sales/invoices?customerId=${row.id}`);
+              router.push(`/income/invoices?customerId=${row.id}`);
             }}
           >
             <FileText className="size-4 mr-2" /> View invoices

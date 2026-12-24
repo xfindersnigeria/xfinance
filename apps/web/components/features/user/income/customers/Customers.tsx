@@ -7,8 +7,10 @@ import { useCustomers } from "@/lib/api/hooks/useSales";
 import { customerColumns } from "./CustomersColumn";
 import CustomersActions from "./CustomersActions";
 import { useDebounce } from "use-debounce";
+import { useRouter } from "next/navigation";
 
 export default function Customers() {
+  const router = useRouter();
   const [searchTerm, setSearchTerm] = useState("");
   const [currentPage, setCurrentPage] = useState(1);
   const [rowsPerPage, setRowsPerPage] = useState(10);
@@ -33,6 +35,7 @@ export default function Customers() {
         data={customers}
         pageSize={10}
         loading={isLoading}
+        onRowClick={(row: any) => router.push(`/income/customers/${row.id}`)}
         onSearchChange={setSearchTerm}
         display={{
           searchComponent: true,
