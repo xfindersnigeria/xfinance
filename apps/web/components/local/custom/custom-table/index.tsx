@@ -202,7 +202,7 @@ export function CustomTable<T extends { [key: string]: any }>({
               }}
               defaultValue={statusOptions[0] || ""}
             >
-              <SelectTrigger className="w-full">
+              <SelectTrigger className="w-auto min-w-40">
                 <SelectValue placeholder="Select type" />
               </SelectTrigger>
               <SelectContent>
@@ -222,7 +222,7 @@ export function CustomTable<T extends { [key: string]: any }>({
               }}
               defaultValue={methodsOptions[0] || ""}
             >
-              <SelectTrigger className="w-full">
+              <SelectTrigger className="w-auto min-w-40">
                 <SelectValue placeholder="Select type" />
               </SelectTrigger>
               <SelectContent>

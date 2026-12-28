@@ -1,4 +1,5 @@
 "use client";
+import { toPagination } from "@/components/local/custom/custom-table/pagination";
 import { useState } from "react";
 import { CustomTable } from "@/components/local/custom/custom-table";
 import { expensesColumns } from "./ExpensesColumns";
@@ -29,12 +30,13 @@ export default function Expenses() {
     <div className="space-y-4">
       <ExpensesHeader loading={isLoading} data={data as any} />
       <CustomTable
+        pagination={toPagination(data, currentPage, setCurrentPage, rowsPerPage)}
         searchPlaceholder="Search expenses..."
         tableTitle="All Expenses"
         columns={expensesColumns as any}
         data={expenses}
         pageSize={rowsPerPage}
-        onSearchChange={setSearchTerm}
+        onSearchChange={(v: any) => { setSearchTerm(v); setCurrentPage(1); }}
         statusOptions={[
           "All Categories",
           "Office Supplies",
@@ -47,7 +49,7 @@ export default function Expenses() {
           "Professional Services",
           "Other",
         ]}
-        onStatusChange={setCategoryFilter}
+        onStatusChange={(v: any) => { setCategoryFilter(v); setCurrentPage(1); }}
         display={{
           statusComponent: true,
           filterComponent: false,

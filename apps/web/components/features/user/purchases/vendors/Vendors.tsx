@@ -1,4 +1,5 @@
 "use client";
+import { toPagination } from "@/components/local/custom/custom-table/pagination";
 import { useState } from "react";
 import { CustomTable } from "@/components/local/custom/custom-table";
 import VendorsHeader from "./VendorsHeader";
@@ -36,15 +37,16 @@ export default function Vendors() {
     <div className="space-y-4">
       <VendorsHeader loading={isLoading} data={data as any} />
       <CustomTable
+        pagination={toPagination(data, currentPage, setCurrentPage, rowsPerPage)}
         searchPlaceholder="Search vendors..."
         tableTitle="All Vendors"
         columns={createVendorColumns(sym) as any}
         onRowClick={handleRowClick}
         data={vendors}
         pageSize={rowsPerPage}
-        onSearchChange={setSearchTerm}
+        onSearchChange={(v: any) => { setSearchTerm(v); setCurrentPage(1); }}
         statusOptions={["All Types", "supplier", "manufacturer", "consultant"]}
-        onStatusChange={setTypeFilter}
+        onStatusChange={(v: any) => { setTypeFilter(v); setCurrentPage(1); }}
         display={{
           statusComponent: true,
           filterComponent: false,

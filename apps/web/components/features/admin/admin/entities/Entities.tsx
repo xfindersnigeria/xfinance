@@ -1,5 +1,6 @@
 "use client";
 
+import { toPagination } from "@/components/local/custom/custom-table/pagination";
 import { useModal } from "@/components/providers/ModalProvider";
 import { CustomTable } from "@/components/local/custom/custom-table";
 import { CustomModal } from "@/components/local/custom/modal";
@@ -69,12 +70,13 @@ export default function Entities() {
       <EntitiesHeader  />
 
       <CustomTable
+        pagination={toPagination(data, currentPage, setCurrentPage, rowsPerPage)}
         columns={entitiesColumns}
         data={entities}
         pageSize={rowsPerPage}
         searchPlaceholder="Search entities..."
         tableTitle="All Entities"
-        onSearchChange={setSearchTerm}
+        onSearchChange={(v: any) => { setSearchTerm(v); setCurrentPage(1); }}
         display={{
           searchComponent: true,
         }}

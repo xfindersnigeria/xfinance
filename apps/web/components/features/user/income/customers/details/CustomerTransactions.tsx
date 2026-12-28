@@ -121,7 +121,9 @@ export default function CustomerTransactions({
             render: (value) => {
                 let colorClass = "bg-gray-100 text-gray-700";
                 if (value === "Pending") colorClass = "bg-yellow-50 text-yellow-700";
-                if (value === "Paid") colorClass = "bg-green-50 text-green-700";
+                if (value === "Paid" || value === "Received") colorClass = "bg-green-50 text-green-700";
+                if (value === "Partial") colorClass = "bg-orange-50 text-orange-700";
+                if (value === "Overdue") colorClass = "bg-red-50 text-red-700";
 
                 return (
                     <Badge className={`${colorClass} hover:${colorClass} font-normal border-0`}>

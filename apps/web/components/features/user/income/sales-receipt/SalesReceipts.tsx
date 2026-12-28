@@ -1,4 +1,5 @@
 "use client";
+import { toPagination } from "@/components/local/custom/custom-table/pagination";
 import { CustomTable } from "@/components/local/custom/custom-table";
 import { useState, useMemo } from "react";
 import { useReceipts } from "@/lib/api/hooks/useSales";
@@ -46,6 +47,7 @@ export default function SalesReceipts() {
     <div className="space-y-4">
       <SalesReceiptHeader loading={isLoading} stats={(data as any)?.stats} />
       <CustomTable
+        pagination={toPagination(data, currentPage, setCurrentPage, rowsPerPage)}
         searchPlaceholder="Search receipts or customers..."
         tableTitle="Receipts List"
         columns={columns}
@@ -70,9 +72,9 @@ export default function SalesReceipts() {
           searchComponent: true,
           methodsComponent: true,
         }}
-        onStatusChange={setStatusFilter}
-        onSearchChange={setSearchTerm}
-        onMethodsChange={setMethodFilter}
+        onStatusChange={(v: any) => { setStatusFilter(v); setCurrentPage(1); }}
+        onSearchChange={(v: any) => { setSearchTerm(v); setCurrentPage(1); }}
+        onMethodsChange={(v: any) => { setMethodFilter(v); setCurrentPage(1); }}
         loading={isLoading}
       />
 

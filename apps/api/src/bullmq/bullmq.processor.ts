@@ -4,6 +4,7 @@ import { Job } from 'bullmq';
 import { PrismaService } from '@/prisma/prisma.service';
 import { Injectable, Logger, NotFoundException } from '@nestjs/common';
 import * as bcrypt from 'bcrypt';
+import { randomBytes } from 'crypto';
 import { ModuleScope, RoleScope, systemRole } from 'prisma/generated/enums';
 import { EmailService } from '@/email/email.service';
 import * as path from 'path';
@@ -207,13 +208,32 @@ export class BullmqProcessor extends WorkerHost {
     }
   }
 
+  /** One-time link (7 days) that lets a new admin choose their password; stored hashed like an OTP. */
+  private async createSetPasswordUrl(email: string, groupSlug?: string): Promise<string> {
+    const token = randomBytes(32).toString('hex');
+    await this.prisma.passwordResetOtp.updateMany({ where: { email, used: false }, data: { used: true } });
+    await this.prisma.passwordResetOtp.create({
+      data: { email, otpHash: await bcrypt.hash(token, 10), expiresAt: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000) },
+    });
+    return `https://${groupSlug}.xfinance.ng/auth/set-password?email=${encodeURIComponent(email)}&token=${token}`;
+  }
+
   async handleCreateGroupDefaults(job: Job) {
-    const { groupId, email, groupName, groupSlug, logo } = job.data as {
+    const { groupId, email, groupName, groupSlug, logo, signup } = job.data as {
       groupId: string;
       email: string;
       logo?: string;
       groupName?: string;
       groupSlug?: string;
+      // Self-service sign-up: the owner chose their own password, plan and first entity
+      signup?: {
+        passwordHash: string;
+        firstName: string;
+        lastName: string;
+        tierId: string;
+        trialDays: number;
+        entity: { id: string; name: string; currency: string; yearEnd: string };
+      };
     };
 
     this.logger.log(
@@ -303,21 +323,61 @@ export class BullmqProcessor extends WorkerHost {
       }
 
       // 2. Create group admin user with empty adminEntities (= full access to all entities)
-      const password = 'Password123';
-      const hashed = await bcrypt.hash(password, 10);
+      // Admin-created groups get an unusable random password: the admin sets their own via
+      // the emailed link (no shared default password).
+      const hashed = signup
+        ? signup.passwordHash
+        : await bcrypt.hash(randomBytes(32).toString('hex'), 10);
 
-      await this.prisma.user.create({
-        data: {
-          email,
-          firstName: groupName || 'Group',
-          lastName: 'Administrator',
-          password: hashed,
-          groupId,
-          roleId: adminRole.id,
-          systemRole: systemRole.admin,
-          adminEntities: [], // empty array = full access to all entities in this group
-        },
-      });
+      // A retried job must not fail on (or duplicate) the owner
+      const existingOwner = await this.prisma.user.findUnique({ where: { email } });
+      if (!existingOwner) {
+        await this.prisma.user.create({
+          data: {
+            email,
+            firstName: signup ? signup.firstName : groupName || 'Group',
+            lastName: signup ? signup.lastName : 'Administrator',
+            password: hashed,
+            // Self-service owners picked their password, so no forced change
+            requirePasswordChange: signup ? false : true,
+            groupId,
+            roleId: adminRole.id,
+            systemRole: systemRole.admin,
+            adminEntities: [], // empty array = full access to all entities in this group
+          },
+        });
+      }
+
+      // 2.5 Self-service sign-up: create the first entity (seeds its accounts via the entity job)
+      if (signup?.entity) {
+        const e = signup.entity;
+        if (!(await this.prisma.entity.findUnique({ where: { id: e.id } }))) {
+          await this.prisma.entity.create({
+            data: {
+              id: e.id,
+              name: e.name,
+              legalName: e.name,
+              currency: e.currency,
+              yearEnd: e.yearEnd,
+              groupId,
+              logo: { publicId: '', secureUrl: '' },
+            },
+          });
+          await this.prisma.settings.create({
+            data: { entityId: e.id, groupId, baseCurrency: e.currency, multiCurrency: false },
+          });
+        }
+        try {
+          await this.handleCreateEntityUser({
+            id: `${job.id}-entity`,
+            data: { entityId: e.id, groupId },
+          } as unknown as Job);
+        } catch (err) {
+          // Keep going so the owner still gets their subscription and email; the
+          // entity's default accounts can be re-seeded by re-running the entity job.
+          this.logger.error(`[Job ${job.id}] Entity defaults failed: ${err}`);
+        }
+      }
 
       this.logger.debug(
         `[Job ${job.id}] Created group admin user with full entity access`,
@@ -331,18 +391,23 @@ export class BullmqProcessor extends WorkerHost {
         ).subscriptionSettings.findFirst();
         const trialDurationDays = settings?.trialDurationDays || 14;
 
-        // Get the free tier
-        const freeTier = await this.prisma.subscriptionTier.findFirst({
-          where: {
-            name: {
-              in: ['Free', 'free'],
-            },
-          },
-        });
+        // Sign-up picks the plan; admin-created groups start on the Free tier
+        const freeTier = signup
+          ? await this.prisma.subscriptionTier.findUnique({ where: { id: signup.tierId } })
+          : await this.prisma.subscriptionTier.findFirst({
+              where: {
+                name: {
+                  in: ['Free', 'free'],
+                },
+              },
+            });
 
-        if (freeTier) {
+        if (freeTier && (await this.prisma.subscription.findUnique({ where: { groupId } }))) {
+          this.logger.log(`[Job ${job.id}] Subscription already exists, skipping`);
+        } else if (freeTier) {
+          const trialDays = signup ? signup.trialDays : trialDurationDays;
           const billingEndDate = new Date();
-          billingEndDate.setDate(billingEndDate.getDate() + trialDurationDays);
+          billingEndDate.setDate(billingEndDate.getDate() + trialDays);
 
           // Count active users in the group
           const userCount = await this.prisma.user.count({
@@ -360,6 +425,10 @@ export class BullmqProcessor extends WorkerHost {
               billingStartDate: new Date(),
               billingEndDate,
               renewalDate: billingEndDate,
+              // Sign-up trials end for real: the expiry cron deactivates on endDate.
+              // (A free plan has trialDays 0 and never expires.)
+              ...(signup && signup.trialDays > 0 ? { endDate: billingEndDate } : {}),
+              usedEntities: signup?.entity ? 1 : 0,
             },
           });
 
@@ -380,20 +449,30 @@ export class BullmqProcessor extends WorkerHost {
 
       // Send welcome email to group admin
       try {
-        const htmlContent = this.emailService.renderHtmlTemplate(
-          // path.join(
-          //   process.cwd(),
-          //   'src/email/templates/group-admin-welcome.html',
-          // ),
-          path.join(__dirname, '../email/templates/group-admin-welcome.html'),
-          {
-            firstName: groupName || 'Group',
-            groupName: groupName || 'Group',
-            email,
-            password,
-            loginUrl: `https://${groupSlug}.xfinance.ng/auth/login`,
-          },
-        );
+        const htmlContent = signup
+          ? this.emailService.renderHtmlTemplate(
+              path.join(__dirname, '../email/templates/signup-welcome.html'),
+              {
+                firstName: signup.firstName,
+                groupName: groupName || 'Group',
+                email,
+                loginUrl: `https://${groupSlug}.xfinance.ng/auth/login`,
+                planLine:
+                  signup.trialDays > 0
+                    ? `Your ${signup.trialDays}-day free trial has started.`
+                    : 'Your plan is active.',
+              },
+            )
+          : this.emailService.renderHtmlTemplate(
+              path.join(__dirname, '../email/templates/group-admin-invite.html'),
+              {
+                firstName: groupName || 'Group',
+                groupName: groupName || 'Group',
+                email,
+                setPasswordUrl: await this.createSetPasswordUrl(email, groupSlug),
+                loginUrl: `https://${groupSlug}.xfinance.ng/auth/login`,
+              },
+            );
         const subjectSlug = groupSlug || "Xfinance"
         const html = this.emailService.wrapWithBaseTemplate(
           htmlContent,

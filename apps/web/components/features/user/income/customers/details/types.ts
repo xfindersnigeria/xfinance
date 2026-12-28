@@ -7,7 +7,7 @@ export interface Transaction {
   debit?: number;
   credit?: number;
   balance: number;
-  status: "Pending" | "Paid" | "Sent" | "Draft" | "Overdue";
+  status: "Pending" | "Paid" | "Sent" | "Draft" | "Overdue" | "Partial" | "Received";
 }
 
 export interface CustomerStats {

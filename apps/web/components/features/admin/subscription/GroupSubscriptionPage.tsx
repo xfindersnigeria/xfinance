@@ -1,6 +1,10 @@
 'use client';
 
 import React from 'react';
+import { useSearchParams, useRouter } from 'next/navigation';
+import { useQueryClient } from '@tanstack/react-query';
+import { toast } from 'sonner';
+import { verifyCheckout } from '@/lib/api/services/subscriptionService';
 import { Skeleton } from '@/components/ui/skeleton';
 import { useSubscriptionTiers, useCurrentSubscription } from '@/lib/api/hooks/useSubscription';
 import { SubscriptionTierCard } from './SubscriptionTierCard';
@@ -10,6 +14,29 @@ import { SubscriptionTier } from '@/lib/api/services/subscriptionService';
 export function GroupSubscriptionPage() {
   const { data: tiers = [], isLoading: tiersLoading } = useSubscriptionTiers();
   const { data: currentSubscription } = useCurrentSubscription();
+  const params = useSearchParams();
+  const router = useRouter();
+  const queryClient = useQueryClient();
+  const reference = params.get('reference');
+
+  // Back from Paystack: confirm the payment, then refresh the plan, menus and limits
+  React.useEffect(() => {
+    if (!reference) return;
+    let cancelled = false;
+    verifyCheckout(reference)
+      .then((r) => {
+        if (cancelled) return;
+        if (r.status === 'Paid') toast.success(`Payment received - you are on the ${r.tierName} plan.`);
+        else toast.info('Payment not completed yet. If you were charged, it will appear here shortly.');
+        queryClient.invalidateQueries({ queryKey: ['subscription'] });
+        queryClient.invalidateQueries({ queryKey: ['whoami'] });
+      })
+      .catch((e) => !cancelled && toast.error(e instanceof Error ? e.message : 'Could not confirm payment'))
+      .finally(() => !cancelled && router.replace('/subscription'));
+    return () => {
+      cancelled = true;
+    };
+  }, [reference, router, queryClient]);
 
   if (tiersLoading) {
     return (

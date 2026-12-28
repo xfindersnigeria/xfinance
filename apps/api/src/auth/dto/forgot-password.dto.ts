@@ -13,7 +13,7 @@ export class ResetPasswordDto {
 
   @IsString()
   @IsNotEmpty()
-  @Length(6, 6)
+  @Length(6, 128)
   otp: string;
 
   @IsString()

@@ -1,4 +1,4 @@
-import { Controller, Get, Post, Patch, Delete, Body, UseGuards, ForbiddenException, Query, Param, NotFoundException, BadRequestException, Req } from '@nestjs/common';
+import { Controller, Get, Post, Patch, Delete, Body, UseGuards, HttpException, HttpStatus, ForbiddenException, Query, Param, NotFoundException, BadRequestException, Req } from '@nestjs/common';
 import { SubscriptionService } from './subscription.service';
 import { AuthGuard } from '../auth/guards/auth.guard';
 import { CreateSubscriptionTierDto } from './dto/create-subscription-tier.dto';
@@ -61,6 +61,15 @@ export class SubscriptionController {
 
     if (!tierId) {
       throw new ForbiddenException('tierId is required');
+    }
+
+    // Group admins pay for paid plans (POST subscription/checkout); only a superadmin
+    // can assign one directly. Free plans stay a one-click switch.
+    if (req.user.systemRole !== systemRole.superadmin) {
+      const tier = await this.subscriptionService.getTierById(tierId);
+      if (tier && ((tier as any).monthlyPrice || (tier as any).yearlyPrice)) {
+        throw new HttpException('This plan needs payment. Use Pay with Paystack on the Subscription page.', HttpStatus.PAYMENT_REQUIRED);
+      }
     }
 
     return this.subscriptionService.updateSubscription(effectiveGroupId, tierId, req.user.id);

@@ -7,6 +7,8 @@ import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { Separator } from '@/components/ui/separator';
 import { useUpgradeSubscription } from '@/lib/api/hooks/useSubscription';
+import { startCheckout } from '@/lib/api/services/subscriptionService';
+import { toast } from 'sonner';
 
 interface SubscriptionModule {
   moduleId: string;
@@ -51,8 +53,23 @@ export function SubscriptionTierCard({
   const isCurrentOrHigher = isCurrentPlan;
   const isUpgrade = !isCurrentPlan && currentTierId !== id;
 
+  const paid = monthlyPrice > 0 || yearlyPrice > 0;
+  const [paying, setPaying] = React.useState<'Monthly' | 'Annual' | null>(null);
+
   const handleSubscribe = () => {
     upgradeMutation.mutate(id);
+  };
+
+  // Paid plans go through Paystack; we come back to this page with ?reference=...
+  const handlePay = async (cycle: 'Monthly' | 'Annual') => {
+    setPaying(cycle);
+    try {
+      const { authorizationUrl } = await startCheckout(id, cycle);
+      window.location.href = authorizationUrl;
+    } catch (e) {
+      setPaying(null);
+      toast.error(e instanceof Error ? e.message : 'Could not start payment');
+    }
   };
 
   const features = [
@@ -172,6 +189,19 @@ export function SubscriptionTierCard({
           <Button disabled className="w-full" variant="outline">
             Current Plan
           </Button>
+        ) : paid ? (
+          <div className="space-y-2">
+            {monthlyPrice > 0 && (
+              <Button onClick={() => handlePay('Monthly')} disabled={paying !== null} className="w-full">
+                {paying === 'Monthly' ? 'Opening Paystack...' : `Pay monthly - ${new Intl.NumberFormat('en-NG', { style: 'currency', currency: 'NGN', maximumFractionDigits: 0 }).format(monthlyPrice)}`}
+              </Button>
+            )}
+            {yearlyPrice > 0 && (
+              <Button onClick={() => handlePay('Annual')} disabled={paying !== null} variant="outline" className="w-full">
+                {paying === 'Annual' ? 'Opening Paystack...' : `Pay yearly - ${new Intl.NumberFormat('en-NG', { style: 'currency', currency: 'NGN', maximumFractionDigits: 0 }).format(yearlyPrice)}`}
+              </Button>
+            )}
+          </div>
         ) : (
           <Button
             onClick={handleSubscribe}

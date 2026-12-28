@@ -70,6 +70,7 @@ import { ReportsModule } from './reports/reports.module';
 import { TaxSettingsModule } from './settings/tax/tax.module';
 import { EmailSettingsModule } from './settings/email/email-settings.module';
 import { OrdersModule } from './product/orders/orders.module';
+import { SignupModule } from './signup/signup.module';
 
 @Module({
   imports: [
@@ -142,6 +143,7 @@ import { OrdersModule } from './product/orders/orders.module';
     TaxSettingsModule,
     EmailSettingsModule,
     OrdersModule,
+    SignupModule,
   ],
   controllers: [AppController],
   providers: [

@@ -84,23 +84,29 @@ export default function CustomerDetails() {
         };
     }, [customerData]);
 
-    // Derive Transactions Data from Invoices Hook (Server-side search)
+    // Transactions come from the same statement the dialog uses, so invoices AND
+    // payments appear, with Debit / Credit and a running balance.
     const transactions: Transaction[] = useMemo(() => {
-        // If we have invoices data from usage of useInvoices, use that.
-        // Otherwise fallback to empty or mock if needed.
         const invoices = (invoicesData as any)?.invoices || [];
-
-        return invoices.map((inv: any) => ({
-            id: inv.id,
-            date: inv.invoiceDate,
-            type: "Invoice",
-            reference: inv.invoiceNumber,
-            description: inv.notes || `Invoice ${inv.invoiceNumber}`,
-            debit: inv.total,
-            balance: 0,
-            status: (inv.status === "Sent" ? "Pending" : inv.status) as any,
-        }));
-    }, [invoicesData]);
+        const statusByNumber = new Map<string, string>(
+            invoices.map((inv: any) => [inv.invoiceNumber, inv.status === "Sent" ? "Pending" : inv.status]),
+        );
+        return (allTime?.rows ?? []).map((r, i) => {
+            const isInvoice = r.type === "Invoice";
+            const ref = (r.details || r.description).split(" ")[0];
+            return {
+                id: `${r.date}-${i}`,
+                date: r.date,
+                type: isInvoice ? "Invoice" : "Payment",
+                reference: ref,
+                description: r.description,
+                debit: r.charge || undefined,
+                credit: r.payment || undefined,
+                balance: r.balance,
+                status: (isInvoice ? statusByNumber.get(ref) ?? "Pending" : "Received") as any,
+            } as Transaction;
+        });
+    }, [allTime, invoicesData]);
 
     // Derive Stats Data (Hybrid of real + mock where missing)
     const stats: CustomerStats = useMemo(
@@ -109,7 +115,7 @@ export default function CustomerDetails() {
             totalInvoiced: allTime?.charges ?? 0,
             totalPaid: allTime?.payments ?? 0,
             lifetimeValue: allTime?.payments ?? 0,
-            transactionsCount: customerData?.invoice?.length || 0,
+            transactionsCount: allTime?.rows?.length ?? customerData?.invoice?.length ?? 0,
         }),
         [allTime, customerData],
     );
@@ -142,7 +148,7 @@ export default function CustomerDetails() {
             <CustomerStatsCards stats={stats} />
             <CustomerTransactions
                 transactions={transactions}
-                loading={invoicesLoading}
+                loading={invoicesLoading || !allTime}
             />
 
             <CustomerStatementDialog

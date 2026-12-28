@@ -1,4 +1,5 @@
 "use client";
+import { toPagination } from "@/components/local/custom/custom-table/pagination";
 import { useState, useCallback } from "react";
 import PaymentReceivedHeader from "./PaymenrReceivedHeader";
 import { CustomTable } from "@/components/local/custom/custom-table";
@@ -31,14 +32,15 @@ export default function PaymentReceived() {
       <PaymentReceivedHeader stats={data?.stats} loading={isLoading} />
 
       <CustomTable
+        pagination={toPagination(data, currentPage, setCurrentPage, rowsPerPage)}
         searchPlaceholder="Search by reference, invoice, customer, method..."
         tableTitle="Payment Received"
         columns={createPaymentReceivedColumns(sym)}
         data={payments}
         pageSize={rowsPerPage}
-        onSearchChange={setSearchTerm}
+        onSearchChange={(v: any) => { setSearchTerm(v); setCurrentPage(1); }}
         statusOptions={["All Statuses", "Paid", "Partial", "Pending"]}
-        onStatusChange={setStatusFilter}
+        onStatusChange={(v: any) => { setStatusFilter(v); setCurrentPage(1); }}
         display={{
           statusComponent: true,
           filterComponent: false,

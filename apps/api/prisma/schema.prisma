@@ -1591,6 +1591,28 @@ model SubscriptionHistory {
   @@index([groupId, createdAt])
 }
 
+// One row per Paystack checkout. Paid rows are never edited; a plan is applied exactly once
+// per row (the Pending -> Paid claim is a guarded update).
+model SubscriptionPayment {
+  id           String       @id @default(cuid())
+  groupId      String
+  tierId       String
+  tierName     String
+  billingCycle BillingCycle
+  // Whole naira (plan prices are whole naira); Paystack is charged amount * 100 kobo
+  amount       Int
+  currency     String       @default("NGN")
+  reference    String       @unique
+  status       String       @default("Pending") // Pending | Paid
+  providerId   String?
+  channel      String?
+  paidAt       DateTime?
+  initiatedBy  String?
+  createdAt    DateTime     @default(now())
+
+  @@index([groupId, createdAt])
+}
+
 model SubscriptionSettings {
   id String @id @default(cuid())
 

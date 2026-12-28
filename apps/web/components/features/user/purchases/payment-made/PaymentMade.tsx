@@ -1,4 +1,5 @@
 "use client";
+import { toPagination } from "@/components/local/custom/custom-table/pagination";
 import { useState } from "react";
 import { CustomTable } from "@/components/local/custom/custom-table";
 import { paymentMadeColumns } from "./PaymentMadeColumns";
@@ -22,6 +23,7 @@ export default function PaymentMade() {
     <div className="space-y-4">
       <PaymentMadeHeader loading={isLoading} data={data as any} />
       <CustomTable
+        pagination={toPagination(data, currentPage, setCurrentPage, rowsPerPage)}
         searchPlaceholder="Search payments..."
         tableTitle="Recent Payments"
         columns={paymentMadeColumns as any}

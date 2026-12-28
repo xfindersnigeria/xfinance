@@ -1,5 +1,6 @@
 "use client";
 
+import { toPagination } from "@/components/local/custom/custom-table/pagination";
 import React, { useState } from "react";
 import { Building2 } from "lucide-react";
 import { CustomTable, Column } from "@/components/local/custom/custom-table";
@@ -222,14 +223,15 @@ export function GroupsContent() {
   return (
     <div className="space-y-4">
       <CustomTable
+        pagination={toPagination(data, currentPage, setCurrentPage, rowsPerPage)}
         searchPlaceholder="Search groups..."
         tableTitle="All Groups"
         columns={columns}
         data={transformedGroups}
         pageSize={rowsPerPage}
-        onSearchChange={setSearchTerm}
+        onSearchChange={(v: any) => { setSearchTerm(v); setCurrentPage(1); }}
         statusOptions={["All Statuses", "Active", "Trial", "Suspended"]}
-        onStatusChange={setStatusFilter}
+        onStatusChange={(v: any) => { setStatusFilter(v); setCurrentPage(1); }}
         display={{
           statusComponent: true,
           filterComponent: false,

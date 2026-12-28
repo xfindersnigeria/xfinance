@@ -183,6 +183,12 @@ export const getCurrentSubscription = (): Promise<CurrentSubscription> => {
  * Upgrade/downgrade subscription to a new tier
  * Requires admin role
  */
+export const startCheckout = (tierId: string, billingCycle: 'Monthly' | 'Annual'): Promise<{ authorizationUrl: string; reference: string }> =>
+  apiClient('subscription/checkout', { method: 'POST', body: JSON.stringify({ tierId, billingCycle }) });
+
+export const verifyCheckout = (reference: string): Promise<{ status: 'Paid' | 'Pending'; tierName: string }> =>
+  apiClient(`subscription/checkout/verify?reference=${encodeURIComponent(reference)}`, { method: 'GET' });
+
 export const upgradeSubscription = (tierId: string): Promise<CurrentSubscription> => {
   return apiClient<CurrentSubscription>('subscription/upgrade', {
     method: 'POST',

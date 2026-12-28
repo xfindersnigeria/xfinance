@@ -1,4 +1,5 @@
 "use client";
+import { toPagination } from "@/components/local/custom/custom-table/pagination";
 import { useState } from "react";
 import { CustomTable } from "@/components/local/custom/custom-table";
 import { billsColumns } from "./BillsColumns";
@@ -32,13 +33,14 @@ export default function Bills() {
     <div className="space-y-4">
       <BillsHeader loading={isLoading} data={data as any} />
       <CustomTable
+        pagination={toPagination(data, currentPage, setCurrentPage, rowsPerPage)}
         searchPlaceholder="Search bills..."
         tableTitle="All Bills"
         columns={billsColumns as any}
         data={bills}
         onRowClick={(row: any) => openModal(MODAL.BILL_VIEW + "-" + row.id)}
         pageSize={rowsPerPage}
-        onSearchChange={setSearchTerm}
+        onSearchChange={(v: any) => { setSearchTerm(v); setCurrentPage(1); }}
         statusOptions={[
           "All Categories",
           "Office Supplies",
@@ -50,7 +52,7 @@ export default function Bills() {
           "Professional Services",
           "Other",
         ]}
-        // onStatusChange={setCategoryFilter}
+        // onStatusChange={(v: any) => { setCategoryFilter(v); setCurrentPage(1); }}
         display={{
           statusComponent: false,
           filterComponent: false,

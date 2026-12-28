@@ -728,6 +728,12 @@ export class SubscriptionService {
    * 🔥 CRITICAL: Invalidate all caches when subscription changes
    * Ensures all users see menu updates immediately via WebSocket
    */
+  /** After a plan is applied elsewhere (payment): refresh menus/limits for everyone in the group. */
+  async refreshAfterPlanChange(groupId: string, moduleIds: string[]) {
+    await this.invalidateSubscriptionCache(groupId, moduleIds);
+    await this.cacheService.delete('subscription:superadmin:stats');
+  }
+
   private async invalidateSubscriptionCache(
     groupId: string,
     allowedModuleIds: string[] = [],

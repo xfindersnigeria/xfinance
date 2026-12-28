@@ -1,14 +1,14 @@
 import type { Metadata } from "next";
 import { headers } from "next/headers";
-import { Nunito, Geist_Mono } from "next/font/google";
+import { Inter, Geist_Mono } from "next/font/google";
 import "./globals.css";
 import { QueryProvider } from "@/components/providers/QueryProvider";
 import { Toaster } from "sonner";
 import { ModalProvider } from "@/components/providers/ModalProvider";
 import { getPublicCustomizationServer } from "@/lib/api/services/customizationService";
 
-const nunito = Nunito({
-  variable: "--font-nunito",
+const inter = Inter({
+  variable: "--font-inter",
   subsets: ["latin"],
   display: "swap",
 });
@@ -62,7 +62,7 @@ export default function RootLayout({
 }>) {
   return (
     <html lang="en" suppressHydrationWarning>
-      <body className={`${nunito.variable} ${geistMono.variable} antialiased font-sans`}>
+      <body className={`${inter.variable} ${geistMono.variable} antialiased font-sans`}>
         <QueryProvider>
           <ModalProvider>
             <main className="bg-background-subtle min-h-screen">{children}</main>

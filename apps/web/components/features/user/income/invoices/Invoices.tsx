@@ -1,4 +1,5 @@
 "use client";
+import { toPagination } from "@/components/local/custom/custom-table/pagination";
 import { useState } from "react";
 import InvoicesHeader from "./InvoicesHeader";
 import { CustomTable } from "@/components/local/custom/custom-table";
@@ -40,14 +41,15 @@ export default function Invoices() {
     <div className="space-y-4">
       <InvoicesHeader loading={isLoading} stats={(data as any)?.stats} />
       <CustomTable
+        pagination={toPagination(data, currentPage, setCurrentPage, rowsPerPage)}
         searchPlaceholder="Search invoices..."
         tableTitle="All Invoices"
         columns={InvoiceColumns}
         data={invoices}
         pageSize={10}
-        onSearchChange={setSearchTerm}
+        onSearchChange={(v: any) => { setSearchTerm(v); setCurrentPage(1); }}
         statusOptions={["All Statuses", "Draft", "Sent", "Overdue", "Paid"]}
-        onStatusChange={setStatusFilter}
+        onStatusChange={(v: any) => { setStatusFilter(v); setCurrentPage(1); }}
         display={{
           statusComponent: true,
           filterComponent: false,
