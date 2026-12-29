@@ -50,7 +50,10 @@ function PlanOption({ plan, annual, selected, onSelect }: { plan: SignupPlan; an
   const [open, setOpen] = useState(false);
   const price = annual ? plan.yearlyPrice : plan.monthlyPrice;
   return (
-    <div className={`rounded-2xl border p-4 transition ${selected ? "border-primary bg-primary/5" : "hover:border-primary/40"}`}>
+    <div
+      onClick={onSelect}
+      className={`cursor-pointer rounded-2xl border p-4 transition ${selected ? "border-primary bg-primary/5" : "hover:border-primary/40"}`}
+    >
       <div className="flex items-center gap-3">
         <button type="button" onClick={onSelect} className="flex flex-1 items-center gap-3 text-left" aria-pressed={selected}>
           <span className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-full border ${selected ? "border-primary bg-primary text-primary-foreground" : ""}`}>
@@ -65,7 +68,7 @@ function PlanOption({ plan, annual, selected, onSelect }: { plan: SignupPlan; an
           <p className="text-lg font-semibold">{price ? naira(price) : "Free"}</p>
           {price > 0 && <p className="text-xs text-muted-foreground">/{annual ? "yr" : "mo"}</p>}
         </div>
-        <Button type="button" variant="outline" size="sm" className="rounded-full" onClick={() => setOpen((o) => !o)}>
+        <Button type="button" variant="outline" size="sm" className="rounded-full" onClick={(e) => { e.stopPropagation(); setOpen((o) => !o); }}>
           Features <ChevronDown className={`ml-1 h-3.5 w-3.5 transition ${open ? "rotate-180" : ""}`} />
         </Button>
       </div>

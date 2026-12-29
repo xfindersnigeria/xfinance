@@ -32,7 +32,8 @@ export function CurrentSubscriptionCard() {
     );
   }
 
-  const usagePercentage = (subscription?.usedUsers / subscription?.maxUsers * 100).toFixed(1);
+  const unlimitedUsers = subscription.maxUsers == null || subscription.maxUsers < 0;
+  const usagePercentage = unlimitedUsers ? '0.0' : (subscription?.usedUsers / subscription?.maxUsers * 100).toFixed(1);
 
   return (
     <Card className="border-2 border-blue-200 bg-blue-50 p-6">
@@ -76,7 +77,7 @@ export function CurrentSubscriptionCard() {
           <p className="text-xs font-medium text-gray-600">Usage</p>
           <div className="space-y-1 text-sm">
             <div className="flex items-center justify-between">
-              <span className="text-gray-600">Users: {subscription.usedUsers} / {subscription.maxUsers}</span>
+              <span className="text-gray-600">Users: {subscription.usedUsers} / {unlimitedUsers ? 'Unlimited' : subscription.maxUsers}</span>
               <span className="text-xs font-medium text-blue-600">{usagePercentage}%</span>
             </div>
             <div className="w-full bg-gray-200 rounded-full h-1.5">

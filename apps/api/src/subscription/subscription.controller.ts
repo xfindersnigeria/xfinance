@@ -63,6 +63,11 @@ export class SubscriptionController {
       throw new ForbiddenException('tierId is required');
     }
 
+    const own = await this.subscriptionService.getSubscriptionByGroupId(effectiveGroupId).catch(() => null);
+    if (own && (own as any).billingExempt && req.user.systemRole !== systemRole.superadmin) {
+      throw new ForbiddenException('Your plan is managed by XFinance. Contact support to change it.');
+    }
+
     // Group admins pay for paid plans (POST subscription/checkout); only a superadmin
     // can assign one directly. Free plans stay a one-click switch.
     if (req.user.systemRole !== systemRole.superadmin) {
@@ -702,7 +707,8 @@ export class SubscriptionController {
    * - Next /subscription/current request fetches fresh data
    */
   @Post('groups/:groupId')
-  @UseGuards(AuthGuard)
+  @UseGuards(AuthGuard, RolesGuard)
+  @Roles(systemRole.superadmin)
   async createSubscription(
     @Req() req: any,
     @Param('groupId') groupId: string,
@@ -752,7 +758,8 @@ export class SubscriptionController {
    * - 404: Subscription not found
    */
   @Get('groups/:groupId')
-  @UseGuards(AuthGuard)
+  @UseGuards(AuthGuard, RolesGuard)
+  @Roles(systemRole.superadmin)
   async getSubscriptionByGroupId(
     @Req() req: any,
     @Param('groupId') groupId: string,
@@ -807,8 +814,21 @@ export class SubscriptionController {
    * - Group subscription cache invalidated
    * - All subscription-related caches refreshed
    */
+  @Patch('groups/:groupId/billing-exempt')
+  @UseGuards(AuthGuard, RolesGuard)
+  @Roles(systemRole.superadmin)
+  async setBillingExempt(
+    @Req() req: any,
+    @Param('groupId') groupId: string,
+    @Body() { exempt }: { exempt: boolean },
+  ) {
+    if (typeof exempt !== 'boolean') throw new BadRequestException('exempt must be true or false');
+    return this.subscriptionService.setBillingExempt(groupId, exempt, req.user.id);
+  }
+
   @Patch('groups/:groupId')
-  @UseGuards(AuthGuard)
+  @UseGuards(AuthGuard, RolesGuard)
+  @Roles(systemRole.superadmin)
   async updateSubscription(
     @Req() req: any,
     @Param('groupId') groupId: string,
@@ -853,7 +873,8 @@ export class SubscriptionController {
    * - Group will show as having no subscription on next request
    */
   @Delete('groups/:groupId')
-  @UseGuards(AuthGuard)
+  @UseGuards(AuthGuard, RolesGuard)
+  @Roles(systemRole.superadmin)
   async deleteSubscription(
     @Req() req: any,
     @Param('groupId') groupId: string,

@@ -32,8 +32,10 @@ export class SubscriptionBillingService {
       this.prisma.subscriptionTier.findUnique({ where: { id: tierId } }),
       this.prisma.group.findUnique({ where: { id: groupId }, select: { subdomain: true } }),
     ]);
-    if (!tier) throw new NotFoundException('Plan not found');
+    if (!tier || !tier.isPublic) throw new NotFoundException('Plan not found');
     if (!group) throw new NotFoundException('Group not found');
+    const sub = await this.prisma.subscription.findUnique({ where: { groupId }, select: { billingExempt: true } });
+    if (sub?.billingExempt) throw new BadRequestException('Your plan is managed by XFinance — no payment is needed.');
     const amount = this.price(tier, cycle);
     if (amount <= 0) throw new BadRequestException(`The ${tier.name} plan has no ${cycle.toLowerCase()} price — use Subscribe instead.`);
 

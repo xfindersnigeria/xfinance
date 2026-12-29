@@ -1519,6 +1519,8 @@ model Subscription {
   renewalDate      DateTime?
 
   isActive Boolean @default(true)
+  // Legacy customers: never expire, never asked to pay (set by a superadmin)
+  billingExempt Boolean @default(false)
 
   usedUsers             Int    @default(0)
   usedEntities          Int    @default(0)
@@ -1552,6 +1554,8 @@ model SubscriptionTier {
   sso             Boolean?
   customBranding  Boolean?
   prioritySupport Boolean?
+  // false = hidden from signup and the plan pages (e.g. Legacy)
+  isPublic        Boolean  @default(true)
 
   subscriptions       Subscription[]
   subscriptionModules SubscriptionModule[]

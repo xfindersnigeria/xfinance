@@ -23,6 +23,8 @@ import { CustomModal } from "@/components/local/custom/modal";
 import { MODULES } from "@/lib/types/enums";
 import { useDeleteGroup } from "@/lib/api/hooks/useGroup";
 import { toast } from "sonner";
+import { useQueryClient } from "@tanstack/react-query";
+import { setBillingExempt } from "@/lib/api/services/subscriptionService";
 import { GroupForm } from "./GroupForm";
 import { useRouter } from "next/navigation";
 import { MODAL } from "@/lib/data/modal-data";
@@ -48,6 +50,7 @@ export default function GroupsActions({ row }: { row: GroupRow }) {
   const { isOpen, openModal, closeModal } = useModal();
 
   const deleteGroup = useDeleteGroup();
+  const queryClient = useQueryClient();
 
   const handleViewDetails = () => {
     setDropdownOpen(false);
@@ -59,9 +62,25 @@ export default function GroupsActions({ row }: { row: GroupRow }) {
     setTimeout(() => openModal(MODAL.GROUP_EDIT + "-" + row.id), 100);
   };
 
+  const legacyKey = `group-legacy-${row.id}`;
+  const [legacyBusy, setLegacyBusy] = useState(false);
   const handleViewBilling = () => {
     setDropdownOpen(false);
-    // router.push(`/groups/${row.id}/billing`);
+    setTimeout(() => openModal(legacyKey), 100);
+  };
+  const handleConfirmLegacy = async (confirmed: boolean) => {
+    if (!confirmed) return closeModal(legacyKey);
+    setLegacyBusy(true);
+    try {
+      await setBillingExempt(row.id, true);
+      toast.success(`${row.groupName} is now on the Legacy plan: free, unlimited, no billing.`);
+      queryClient.invalidateQueries();
+      closeModal(legacyKey);
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "Could not update the plan");
+    } finally {
+      setLegacyBusy(false);
+    }
   };
 
   const handleCopyUrl = () => {
@@ -129,7 +148,7 @@ export default function GroupsActions({ row }: { row: GroupRow }) {
               handleViewBilling();
             }}
           >
-            <CreditCard className="size-4 mr-2" /> View billing
+            <CreditCard className="size-4 mr-2" /> Make legacy (free)
           </DropdownMenuItem>
 
           <DropdownMenuSeparator />
@@ -153,6 +172,20 @@ export default function GroupsActions({ row }: { row: GroupRow }) {
           </DropdownMenuItem>
         </DropdownMenuContent>
       </DropdownMenu>
+
+      {/* Legacy (billing-exempt) Confirmation Modal */}
+      <CustomModal
+        title="Make legacy customer"
+        open={isOpen(legacyKey)}
+        onOpenChange={(open) => (open ? openModal(legacyKey) : closeModal(legacyKey))}
+        module={MODULES.GROUP}
+      >
+        <ConfirmationForm
+          title={`Put ${row.groupName} on the Legacy plan? They get every module with unlimited users and entities, are never asked to pay, and their plan can no longer be changed by their admins.`}
+          onResult={handleConfirmLegacy}
+          loading={legacyBusy}
+        />
+      </CustomModal>
 
       {/* Edit Modal */}
       <CustomModal

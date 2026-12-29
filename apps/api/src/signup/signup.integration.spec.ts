@@ -16,6 +16,7 @@ d('signup (integration)', () => {
   let freeTier: any;
   let roleTemplateId: string | undefined;
   const emails: any[] = [];
+  const cleared: string[] = [];
 
   const dto = (over: any = {}) => ({
     groupName: `Acme ${sfx}`, entityName: 'Abuja Branch', currency: 'NGN', yearEndMonth: 12, yearEndDay: 31,
@@ -33,7 +34,7 @@ d('signup (integration)', () => {
     const cache = { delete: async () => undefined } as any;
     svc = new SignupService(prisma, bullmq, cache);
     const email = { renderHtmlTemplate: () => '<p/>', wrapWithBaseTemplate: (h: string) => h, sendEmail: async (m: any) => void emails.push(m) } as any;
-    processor = new BullmqProcessor(prisma, email, { invalidateEntityDashboardCache: async () => undefined } as any, {} as any);
+    processor = new BullmqProcessor(prisma, email, { invalidateEntityDashboardCache: async () => undefined, delete: async (k: string) => void cleared.push(k) } as any, {} as any);
 
     paidTier = await prisma.subscriptionTier.create({ data: { name: `Growth ${sfx}`, monthlyPrice: 45000, yearlyPrice: 450000, maxUsers: 10, maxEntities: 3 } });
     freeTier = await prisma.subscriptionTier.create({ data: { name: `Starter ${sfx}`, monthlyPrice: null, yearlyPrice: null, maxUsers: 3, maxEntities: 1 } });
@@ -87,6 +88,8 @@ d('signup (integration)', () => {
     const days = Math.round((sub.endDate.getTime() - Date.now()) / 86400000);
     expect(days).toBe(out.trialDays);
     expect(emails[0].to).toBe(`ada${sfx}@acme.test`);
+    // the superadmin dashboards must not keep showing the old group / active-account counts
+    expect(cleared).toEqual(expect.arrayContaining(['subscription:superadmin:stats', 'dashboard:superadmin:stats', 'groups:superadmin:stats']));
 
     // a retried job changes nothing
     await processor.handleCreateGroupDefaults({ id: 'j1', data: jobs[0].data });

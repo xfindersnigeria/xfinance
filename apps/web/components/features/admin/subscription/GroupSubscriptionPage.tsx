@@ -85,11 +85,16 @@ export function GroupSubscriptionPage() {
         <CurrentSubscriptionCard />
       </div>
 
-      {/* Available Plans Section */}
+      {/* Legacy customers are included in their account: no plans, no payment */}
+      {currentSubscription?.billingExempt ? (
+        <div className="rounded-lg border border-green-200 bg-green-50 p-4 text-sm text-green-900">
+          <strong>Legacy plan.</strong> Your account is included with every module and unlimited users and entities — there is nothing to pay.
+        </div>
+      ) : (
       <div>
         <h2 className="text-lg font-semibold mb-4">Available Plans</h2>
         <div className="grid gap-6 md:grid-cols-2 lg:grid-cols-3">
-          {tiers.map((tier) => (
+          {tiers.filter((t) => t.isPublic !== false).map((tier) => (
             <SubscriptionTierCard
               key={tier.id}
               id={tier.id}
@@ -108,6 +113,7 @@ export function GroupSubscriptionPage() {
           ))}
         </div>
       </div>
+      )}
 
       {/* Info Box */}
       <div className="bg-blue-50 border border-blue-200 rounded-lg p-4 text-sm">

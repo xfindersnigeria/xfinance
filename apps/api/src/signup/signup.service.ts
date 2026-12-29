@@ -28,6 +28,7 @@ export class SignupService {
   async plans() {
     const [tiers, trialDays] = await Promise.all([
       this.prisma.subscriptionTier.findMany({
+        where: { isPublic: true },
         include: { subscriptionModules: { include: { module: { select: { displayName: true } } } } },
         orderBy: { monthlyPrice: 'asc' },
       }),
@@ -71,7 +72,7 @@ export class SignupService {
       throw new ConflictException('A group with this name already exists. Use a different group name.');
     }
     const tier = await this.prisma.subscriptionTier.findUnique({ where: { id: dto.tierId } });
-    if (!tier) throw new NotFoundException('That plan is no longer available. Please pick another.');
+    if (!tier || !tier.isPublic) throw new NotFoundException('That plan is no longer available. Please pick another.');
 
     const subdomain = await this.uniqueSubdomain(groupName);
     const groupId = createId();
@@ -105,6 +106,9 @@ export class SignupService {
       throw new HttpException('Could not create the workspace. Please try again.', HttpStatus.BAD_REQUEST);
     }
     await this.cache.delete('groups:subdomains:all');
+    for (const key of ['subscription:superadmin:stats', 'dashboard:superadmin:stats', 'groups:superadmin:stats']) {
+      await this.cache.delete(key);
+    }
 
     // The existing group job builds roles, currencies and the chart of accounts, then — because of
     // `signup` — creates the owner with the password they chose, the first entity and the trial.

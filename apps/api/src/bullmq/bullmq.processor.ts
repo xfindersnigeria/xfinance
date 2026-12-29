@@ -493,6 +493,15 @@ export class BullmqProcessor extends WorkerHost {
         );
       }
 
+      // The superadmin dashboards cache group/subscription counts for up to an hour
+      try {
+        for (const key of ['subscription:superadmin:stats', 'dashboard:superadmin:stats', 'groups:superadmin:stats']) {
+          await this.cacheService.delete(key);
+        }
+      } catch (err) {
+        this.logger.warn(`[Job ${job.id}] Could not clear superadmin stats cache: ${err}`);
+      }
+
       this.logger.log(
         `[Job ${job.id}] ✓ create-group-user completed successfully (BullMQ will clean up)`,
       );

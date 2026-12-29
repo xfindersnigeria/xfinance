@@ -1,6 +1,7 @@
 import {
   Injectable,
   NotFoundException,
+  ConflictException,
   forwardRef,
   Inject,
 } from '@nestjs/common';
@@ -10,6 +11,11 @@ import { PubsubService } from '../cache/pubsub.service';
 import { BullmqService } from '@/bullmq/bullmq.service';
 
 import { MenuService } from '../menu/menu.service';
+
+const LEGACY_TIER_NAME = 'Legacy';
+
+/** A limit of -1 (or none) means unlimited. */
+export const isUnlimited = (limit: number | null | undefined) => limit == null || limit < 0;
 
 @Injectable()
 export class SubscriptionService {
@@ -103,14 +109,14 @@ export class SubscriptionService {
       usage: {
         users: subscription.usedUsers,
         maxUsers: subscription.maxUsers,
-        usersPercentage: Math.round(
-          (subscription.usedUsers / subscription.maxUsers) * 100,
-        ),
+        usersPercentage: isUnlimited(subscription.maxUsers)
+          ? 0
+          : Math.round((subscription.usedUsers / subscription.maxUsers) * 100),
 
         entities: subscription.usedEntities,
         maxEntities: subscription.maxEntities,
         entitiesPercentage:
-          subscription.maxEntities === 999
+          subscription.maxEntities === 999 || isUnlimited(subscription.maxEntities)
             ? 0
             : Math.round(
                 (subscription.usedEntities / subscription.maxEntities) * 100,
@@ -435,6 +441,78 @@ export class SubscriptionService {
   }
 
   /**
+   * Legacy / billing-exempt customers (superadmin). `exempt: true` moves the group onto the hidden
+   * "Legacy" plan — every module, unlimited users and entities, never expires — and switches billing
+   * off for it. `exempt: false` only lifts the exemption; assign a real plan afterwards.
+   */
+  async setBillingExempt(groupId: string, exempt: boolean, userId: string) {
+    const group = await this.prisma.group.findUnique({ where: { id: groupId }, select: { id: true } });
+    if (!group) throw new NotFoundException('Group not found');
+    const current = await this.prisma.subscription.findUnique({ where: { groupId } });
+
+    if (!exempt) {
+      if (!current) throw new NotFoundException('This group has no subscription');
+      await this.prisma.subscription.update({ where: { groupId }, data: { billingExempt: false } });
+      await this.invalidateSubscriptionCache(groupId, []);
+      await this.cacheService.delete('subscription:superadmin:stats');
+      return { groupId, billingExempt: false };
+    }
+
+    const allModules = await this.prisma.module.findMany({ select: { id: true } });
+    const moduleIds = allModules.map((m) => m.id);
+    const tier = await this.prisma.$transaction(async (tx) => {
+      const t =
+        (await tx.subscriptionTier.findUnique({ where: { name: LEGACY_TIER_NAME } })) ??
+        (await tx.subscriptionTier.create({
+          data: {
+            name: LEGACY_TIER_NAME,
+            description: 'Included with your account — no billing',
+            monthlyPrice: null,
+            yearlyPrice: null,
+            maxUsers: -1,
+            maxEntities: -1,
+            customBranding: true,
+            prioritySupport: true,
+            isPublic: false,
+          },
+        }));
+      // Every module, now and whenever this is run again (new modules get picked up)
+      await tx.subscriptionModule.createMany({
+        data: moduleIds.map((moduleId) => ({ subscriptionTierId: t.id, moduleId })),
+        skipDuplicates: true,
+      });
+      const data = {
+        subscriptionTierId: t.id,
+        tierName: t.name,
+        maxUsers: -1,
+        maxEntities: -1,
+        isActive: true,
+        billingExempt: true,
+        endDate: null,
+      };
+      if (current) await tx.subscription.update({ where: { groupId }, data });
+      else await tx.subscription.create({ data: { groupId, ...data } });
+      await tx.subscriptionHistory.create({
+        data: {
+          groupId,
+          previousTierId: current?.subscriptionTierId ?? null,
+          previousTierName: current?.tierName ?? null,
+          newTierId: t.id,
+          newTierName: t.name,
+          changeReason: 'legacy_billing_exempt',
+          changedByUserId: userId,
+          effectiveDate: new Date(),
+        },
+      });
+      return t;
+    });
+    await this.cacheService.delete('subscription:packages:all');
+    await this.invalidateSubscriptionCache(groupId, moduleIds);
+    await this.cacheService.delete('subscription:superadmin:stats');
+    return { groupId, billingExempt: true, tierName: tier.name };
+  }
+
+  /**
    * Create or update group subscription to a tier (legacy method)
    */
   async subscribeToTier(groupId: string, tierId: string) {
@@ -527,7 +605,7 @@ export class SubscriptionService {
 
     try {
       const sub: any = await this.getCurrentSubscription(groupId);
-      if (sub.usage.users + newUserCount > sub.usage.maxUsers) {
+      if (!isUnlimited(sub.usage.maxUsers) && sub.usage.users + newUserCount > sub.usage.maxUsers) {
         // console.log(sub.usage.maxUsers, sub.usage.users, newUserCount)
         return {
           allowed: false,
@@ -553,7 +631,7 @@ export class SubscriptionService {
 
     try {
       const sub: any = await this.getCurrentSubscription(groupId);
-      if (sub.usage.entities + newEntityCount > sub.usage.maxEntities) {
+      if (!isUnlimited(sub.usage.maxEntities) && sub.usage.entities + newEntityCount > sub.usage.maxEntities) {
         return {
           allowed: false,
           message: `Entity limit (${sub.usage.maxEntities}) reached for ${sub.tierName} plan.`,
@@ -855,7 +933,7 @@ export class SubscriptionService {
     });
 
     if (existingTier) {
-      throw new Error(`Subscription tier with name "${name}" already exists`);
+      throw new ConflictException(`A plan named "${name}" already exists. Use a different name.`);
     }
 
     const tier = await this.prisma.subscriptionTier.create({
@@ -891,6 +969,8 @@ export class SubscriptionService {
       // console.log(`📋 Queued module assignment job ${(job as any).id} for tier ${name}`);
     }
 
+    await this.cacheService.delete('subscription:packages:all');
+    await this.cacheService.delete('subscription:superadmin:stats');
     console.log(`✅ Subscription tier created: ${name}`);
     return {
       ...tier,
@@ -967,6 +1047,17 @@ export class SubscriptionService {
       updateData.prioritySupport = updateDtoRest.prioritySupport;
     }
 
+    // Renaming onto another plan's name used to hit the unique index and surface as a bare 500
+    if (updateData.name !== undefined && updateData.name !== tier.name) {
+      const clash = await this.prisma.subscriptionTier.findFirst({
+        where: { name: updateData.name, NOT: { id: tierId } },
+        select: { id: true },
+      });
+      if (clash) {
+        throw new ConflictException(`A plan named "${updateData.name}" already exists. Use a different name.`);
+      }
+    }
+
     const updatedTier = await this.prisma.subscriptionTier.update({
       where: { id: tierId },
       data: updateData,
@@ -993,9 +1084,9 @@ export class SubscriptionService {
       // console.log(`📋 Queued module reassignment job ${job.id} for tier ${updatedTier.name}`);
     }
 
-    // Invalidate tier cache and dashboard stats
-    // await this.cacheService.delete('subscription:packages:all');
-    // await this.cacheService.delete('subscription:superadmin:stats');
+    // Plan edits (name, price, limits) must show up on the plan pages and in the MRR stats
+    await this.cacheService.delete('subscription:packages:all');
+    await this.cacheService.delete('subscription:superadmin:stats');
 
     console.log(`✅ Subscription tier updated: ${updatedTier.name}`);
     return {

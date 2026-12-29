@@ -6,6 +6,7 @@ import { apiClient } from '../client';
  */
 export interface SubscriptionTier {
   id: string;
+  isPublic?: boolean;
   name: string;
   description: string;
   maxUsers: number;
@@ -50,6 +51,7 @@ export interface UsageStats {
  * Current active subscription
  */
 export interface CurrentSubscription {
+  billingExempt?: boolean;
   id: string;
   groupId: string;
   subscriptionTierId: string;
@@ -183,6 +185,10 @@ export const getCurrentSubscription = (): Promise<CurrentSubscription> => {
  * Upgrade/downgrade subscription to a new tier
  * Requires admin role
  */
+/** Superadmin: put a group on the free, unlimited Legacy plan (or lift it). */
+export const setBillingExempt = (groupId: string, exempt: boolean): Promise<{ groupId: string; billingExempt: boolean }> =>
+  apiClient(`subscription/groups/${groupId}/billing-exempt`, { method: 'PATCH', body: JSON.stringify({ exempt }) });
+
 export const startCheckout = (tierId: string, billingCycle: 'Monthly' | 'Annual'): Promise<{ authorizationUrl: string; reference: string }> =>
   apiClient('subscription/checkout', { method: 'POST', body: JSON.stringify({ tierId, billingCycle }) });
 

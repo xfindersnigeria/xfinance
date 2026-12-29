@@ -35,6 +35,7 @@ export class SubscriptionExpiryCronService {
       const expiredSubscriptions = await this.prisma.subscription.findMany({
         where: {
           isActive: true,
+          billingExempt: false, // legacy customers never expire
           endDate: {
             lt: now, // endDate is in the past
           },
@@ -60,6 +61,7 @@ export class SubscriptionExpiryCronService {
       const result = await this.prisma.subscription.updateMany({
         where: {
           isActive: true,
+          billingExempt: false,
           endDate: {
             lt: now,
           },
