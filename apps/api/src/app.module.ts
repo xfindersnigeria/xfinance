@@ -71,6 +71,7 @@ import { TaxSettingsModule } from './settings/tax/tax.module';
 import { EmailSettingsModule } from './settings/email/email-settings.module';
 import { OrdersModule } from './product/orders/orders.module';
 import { SignupModule } from './signup/signup.module';
+import { GroupReadOnlyInterceptor } from './group/group-read-only.interceptor';
 
 @Module({
   imports: [
@@ -155,6 +156,10 @@ import { SignupModule } from './signup/signup.module';
     {
       provide: APP_INTERCEPTOR,
       useClass: AuditInterceptor,
+    },
+    {
+      provide: APP_INTERCEPTOR,
+      useClass: GroupReadOnlyInterceptor,
     },
   ],
 })

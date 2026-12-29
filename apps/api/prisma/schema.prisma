@@ -25,6 +25,8 @@ model Group {
   subdomain           String                @unique
   subscriptionId      String?
   billingCycle        BillingCycle?
+  // true = the group's users can read but not write (set during a move to another server)
+  readOnly            Boolean               @default(false)
   createdAt           DateTime              @default(now())
   updatedAt           DateTime              @default(now()) @updatedAt
   entities            Entity[]

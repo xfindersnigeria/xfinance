@@ -60,13 +60,44 @@ services:
       timeout: 5s
       retries: 5
 
+  # Nightly database backup (02:30) kept for BACKUP_KEEP_DAYS days in ./backups.
+  # Updates are applied at 03:30 (see watchtower), i.e. always AFTER a fresh backup.
+  # Copy ./backups off this server too (see README: Backups).
+  backup:
+    image: postgres:16-alpine
+    restart: always
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      PGPASSWORD: ${DB_PASSWORD}
+      PGUSER: ${DB_USER:-postgres}
+      PGDATABASE: ${DB_NAME:-xfinance}
+      KEEP_DAYS: ${BACKUP_KEEP_DAYS:-14}
+    volumes:
+      - ./backups:/backups
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        while true; do
+          now=$$(date +%s)
+          wait=$$(( (9000 - now % 86400 + 86400) % 86400 ))   # seconds until 02:30 (container time, UTC)
+          [ "$$wait" -lt 60 ] && wait=$$((wait+86400))
+          sleep $$wait
+          f=/backups/xfinance-$$(date +%Y%m%d-%H%M).sql.gz
+          if pg_dump -h postgres | gzip > "$$f"; then echo "backup ok: $$f"; else echo "BACKUP FAILED"; rm -f "$$f"; fi
+          find /backups -name 'xfinance-*.sql.gz' -mtime +$$KEEP_DAYS -delete
+        done
+
   watchtower:
     image: containrrr/watchtower
     restart: always
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
     environment:
-      WATCHTOWER_POLL_INTERVAL: 3600
+      # 03:30 every day, after the 02:30 backup. Clients who want to approve updates themselves
+      # remove the watchtower service and run `docker compose pull && docker compose up -d` manually.
+      WATCHTOWER_SCHEDULE: "0 30 3 * * *"
       WATCHTOWER_CLEANUP: "true"
       WATCHTOWER_INCLUDE_STOPPED: "false"
       WATCHTOWER_LABEL_ENABLE: "false"

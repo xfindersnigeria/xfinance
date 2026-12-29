@@ -25,6 +25,9 @@ RUN ls dist/src/main.js
 
 # ─── Stage 2: production ─────────────────────────────────────────────────────
 FROM node:24-slim AS production
+# the commit this image was built from (GET /api/v1/version shows it, so support can see what a client runs)
+ARG GIT_SHA=unknown
+ENV APP_BUILD=$GIT_SHA
 
 RUN apt-get update && apt-get install -y \
     chromium \

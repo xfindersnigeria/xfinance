@@ -7,6 +7,7 @@ import { CreateGroupDto } from './dto/create-group.dto';
 import { UpdateGroupDto } from './dto/update-group.dto';
 import { GetGroupsQueryDto } from './dto/get-groups-query.dto';
 import { generateSubdomain } from '@/auth/utils/helper';
+import { forgetReadOnly } from './group-read-only.interceptor';
 import { createId } from '@paralleldrive/cuid2';
 import 'multer';
 import { Prisma } from 'prisma/generated/client';
@@ -169,6 +170,12 @@ export class GroupService {
   //     );
   //   }
   // }
+
+  async setReadOnly(groupId: string, readOnly: boolean) {
+    const g = await this.prisma.group.update({ where: { id: groupId }, data: { readOnly }, select: { id: true, name: true, readOnly: true } });
+    forgetReadOnly(groupId);
+    return g;
+  }
 
   async findAll(query: GetGroupsQueryDto) {
     const page = query.page || 1;

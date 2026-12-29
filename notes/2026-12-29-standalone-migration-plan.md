@@ -1,6 +1,6 @@
 # Moving a client (Hunslow first) from the shared SaaS to their own standalone server
 
-Status 2026-12-29. Decisions agreed: the server is **entirely the client's**; we help with migration and setup; files (Cloudinary) move to **their** account; we keep the SaaS copy read-only for **one month**, then delete it. Legacy (billing-exempt) plan ships first; the move comes later and we must be ready for it.
+Status 2026-12-29: **tooling built and rehearsed locally** (section 8); a rehearsal on a copy of the real Hunslow data is still to do before the date is fixed. Decisions agreed: the server is **entirely the client's**; we help with migration and setup; files (Cloudinary) move to **their** account; we keep the SaaS copy read-only for **one month**, then delete it. Legacy (billing-exempt) plan ships first; the move comes later and we must be ready for it.
 
 ## 1. Where we are (honest readiness)
 
@@ -9,11 +9,13 @@ Status 2026-12-29. Decisions agreed: the server is **entirely the client's**; we
 | Standalone runtime (tenant locked to one group, plan limits and module gates bypassed, container migrates + seeds + creates the group on first start) | Ready |
 | Updates (Watchtower on `:stable`, per-client image tags via the deploy workflow) | Ready |
 | Whole-database backup/restore (`scripts/backup.sh`) | Ready, but dumps the *whole shared DB* — never hand this to a client |
-| **Export one group's data from the SaaS** | **Missing** |
-| **Import it into a standalone database** | **Missing** |
-| **Verification report (source vs destination)** | **Missing** |
-| File (Cloudinary) transfer | Missing (manual, see 4) |
-| Standalone licence check (`LICENSE_KEY` exists in the env template, nothing validates it) | Missing |
+| Export one group's data from the SaaS | **Built** (`scripts/group-migration.ts export`) |
+| Import it into a standalone database | **Built** (`import`) |
+| Verification report (source vs destination) | **Built** (`verify`) |
+| File (Cloudinary) copy into the client's account | **Built** (`scripts/copy-cloudinary.ts`) |
+| Freeze one group during the move | **Built** (read-only flag) |
+| Nightly backup + update after backup, version visible | **Built** (standalone compose, `GET /api/v1/version`) |
+| Standalone licence check (`LICENSE_KEY` is in the env template, nothing validates it) | **Deliberately deferred**, see 7b |
 
 ## 2. What we hand the client: "What we need from you"
 
@@ -31,7 +33,7 @@ Accounts and secrets (they create, they keep, they give us only what setup needs
 From us to them
 - The deployment guide, the `.env` template filled in with everything except their secrets, the generated app secrets (JWT/cookie/encryption keys — generated fresh on their server, not copied from ours), and a written update and support policy (section 6).
 
-## 3. What we must build before the move (about 2–3 days)
+## 3. What had to be built before the move (now done, see section 8)
 
 1. **Group exporter** (read-only). Reads from one REPEATABLE READ snapshot so it never blocks or slows the live system. Walks the Prisma schema (not a hand-kept list, so it cannot go stale): every model carrying `groupId` (~70 of 88) plus child tables that hang off a parent (invoice items, opening-balance items, journal lines…), in foreign-key order. Writes NDJSON per table plus a manifest (schema version = last migration name, row counts, per-table checksums, ledger totals).
 2. **Shared reference tables**: modules, actions, permissions, account types, subscription modules. Their ids differ between servers and roles/permissions point at them. Plan: export them with the group so ids line up, and first confirm the standalone seeders update existing rows by key instead of adding duplicates (must be verified, not assumed).
@@ -46,10 +48,10 @@ Impact on the current system: none. The exporter only reads; nothing is changed 
 
 - **T-14 days**: client delivers section 2 items; we stand up their server, run first-boot, confirm login on a blank instance. Rehearsal export/import with real data, verifier report clean; client sees the rehearsal copy and confirms a few known figures (a trial balance, a customer balance).
 - **T-3 days**: re-run rehearsal on fresh data; agree the window; tell their users.
-- **T-1 hour**: set the group read-only on SaaS (banner to users); drain the job queue (no pending posting/email jobs).
+- **T-1 hour**: set the group read-only on SaaS (`PATCH group/:id/read-only {readOnly:true}` as superadmin; their users can read but not write, with a clear message); wait ~15 s for it to take effect; drain the job queue (no pending posting/email jobs).
 - **T**: final export → import → verifier report → client spot-checks (trial balance, bank balances, last invoices, a PDF, an email) → switch DNS (or their chosen domain) → watch logs; first real transactions posted by them.
 - **Files**: Cloudinary assets live under `groups/{groupId}/...`. Copy them into their Cloudinary account keeping the same public ids (Cloudinary Admin API / a one-off script), then verify counts; logos/PDF attachments checked in the app.
-- **T+1 to T+30 days**: SaaS copy stays read-only (their old login shows "moved to <new address>"); daily check that nothing writes to it; client confirms in writing they are happy.
+- **T+1 to T+30 days**: the SaaS copy stays read-only (their address now points at the new server, so only we can reach the old copy); client confirms in writing they are happy.
 - **T+30 days**: take a final encrypted backup of their group's data, give it to the client, then delete their data from the SaaS (database rows, Cloudinary folder, backups older than our retention) and send written confirmation.
 
 ## 5. Risks to watch
@@ -79,3 +81,42 @@ If a client wants to stay on an old version: pin their tag; we only guarantee da
 ## 7. Legacy plan (shipped before this move)
 
 A superadmin can put any group on the hidden **Legacy** plan from Groups → ⋮ → "Make legacy (free)": every module, unlimited users and entities, never expires, never shown a payment option, and their admins cannot change the plan. Lifting it is an API call (`PATCH subscription/groups/:id/billing-exempt {exempt:false}`). It is a stepping stone: on standalone the subscription tables are simply not used.
+
+## 7b. Licence check: deferred on purpose
+
+`LICENSE_KEY` exists in the standalone env template but nothing validates it. We decided not to block the first move on it: the client owns their server and the relationship is contractual. If we want enforcement later, the simplest version is a signed licence file checked at start-up (client id, expiry, signed with our private key; public key in the image) that shows a warning banner, never locks data. Revisit before the second standalone client.
+
+## 8. Tooling (built 2026-12-29) and exact commands
+
+All commands run from `apps/api` (inside the API container on each side: `docker compose exec api ...`). `DATABASE_URL` is whichever database you are pointing at.
+
+**On the SaaS (source), read-only:**
+```bash
+npm run group-migration -- plan   --group hunslow                     # which tables are this group's / children / shared; review once
+npm run group-migration -- export --group hunslow --out /tmp/hunslow  # manifest.json, data/*.ndjson, cloudinary-assets.txt
+```
+The export takes one database snapshot, changes nothing, and never includes billing tables, password-reset codes, or the SMTP password (blanked: the client re-enters it).
+
+**On the client's new server (target), after its first start has migrated the database to the same build:**
+```bash
+# copy the export folder to the server, then
+npm run group-migration -- import --dir /tmp/hunslow --wipe --rewrite-cloud <oldCloudName>=<theirCloudName>
+npm run group-migration -- verify --dir /tmp/hunslow    # run this BEFORE users start; it must say VERIFIED
+docker compose restart api                              # seeders run again; verified to change nothing
+```
+`import` refuses unless the schema version matches, the export files are intact, and the target has no entities (a fresh install). It replaces everything in that database in one transaction, keeps all ids, and prints nothing destructive unless `--wipe` is given. `verify` compares row counts and a content hash of every table, checks every foreign key resolves, and compares ledger totals (debits, credits, account balances) with the source. Report goes to `verify-report.json` for client sign-off.
+
+**Files (needs the client's Cloudinary keys in the environment):**
+```bash
+npm run copy:cloudinary -- --list /tmp/hunslow/cloudinary-assets.txt          # preview
+npm run copy:cloudinary -- --list /tmp/hunslow/cloudinary-assets.txt --apply  # copies; safe to re-run
+```
+
+**Rehearsed (local Postgres 16, two seeded databases):** classification found 4 shared reference tables (modules, actions, permissions, account types) and 7 child tables; after import the shared-table ids equal the source's, and re-running the standalone seeders afterwards creates no duplicates and changes no ids (the only extra row is the global admin role template, expected). Tamper test: a changed balance is caught. Automated in `group-migration.integration.spec.ts`.
+
+**Still to do before the real date:** run the above on a restore of the real production backup (Hunslow's actual size and oddities), time it, and record the numbers here.
+
+## 9. File storage: Cloudinary today, R2 later (note only)
+
+The app uses **Cloudinary only** (`apps/api/src/fileupload/fileupload.service.ts`; paths `groups/{groupId}/...`; stored as `{publicId, secureUrl}` JSON in the data, 48 places read `secureUrl`). Nothing S3/R2 exists in the code.
+If we switch to Cloudflare R2 (cheaper egress, S3 API): (1) put a storage interface behind `FileuploadService` (upload/delete/url), (2) store a provider-neutral key plus build the public URL from config instead of persisting full `secureUrl`s (or keep `secureUrl` and rewrite on migration), (3) one-off copy of existing files (the same list-and-copy approach as `copy-cloudinary.ts`) and a URL rewrite like the import's `--rewrite-cloud`, (4) per-client credentials already work the same way (their bucket). Cloudinary-specific features in use today are only upload/delete (no transformations found in the upload path), so the switch is mostly mechanical. Decision deferred; this is the plan if we need it.

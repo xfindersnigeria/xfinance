@@ -140,6 +140,14 @@ export class GroupController {
 
  
 
+  @Patch(':id/read-only')
+  @UseGuards(RolesGuard)
+  @Roles(systemRole.superadmin)
+  @ApiOperation({ summary: 'Freeze (or unfreeze) a group: its users can read but not write' })
+  setReadOnly(@Param('id') id: string, @Body() body: { readOnly: boolean }) {
+    return this.groupService.setReadOnly(id, body?.readOnly === true);
+  }
+
   @Get(':id')
   @UseGuards(RolesGuard)
   @Roles(systemRole.admin, systemRole.superadmin)

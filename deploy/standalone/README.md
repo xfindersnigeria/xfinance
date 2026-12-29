@@ -130,6 +130,21 @@ docker compose exec api npm run backfill:asset-accounts
 
 ---
 
+## Automatic backups and updates
+
+The compose file includes a `backup` service: a compressed database dump every night at
+02:30 (server clock, UTC) into `./backups`, keeping `BACKUP_KEEP_DAYS` days (default 14).
+Updates (Watchtower) are applied at 03:30, i.e. always right after a fresh backup.
+**Copy `./backups` off the server** (another machine or a storage bucket) - a backup on
+the same disk does not survive losing the server. To approve updates yourself instead of
+automatically, remove the `watchtower` service and run `docker compose pull && docker compose up -d`
+when you are ready.
+
+To see what a server is running (useful when asking for support):
+```bash
+curl -s http://localhost:3000/api/v1/version    # {"build":"<commit>","migration":"<latest>","mode":"standalone"}
+```
+
 ## Manual Backup
 
 ```bash

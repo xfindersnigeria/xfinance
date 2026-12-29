@@ -35,6 +35,8 @@ jobs:
         with:
           context: ./apps/api
           push: true
+          build-args: |
+            GIT_SHA=${{ github.sha }}
           tags: |
             ghcr.io/xfindersnigeria/xfinance-api:${{ github.sha }}
             ghcr.io/xfindersnigeria/xfinance-api:latest
