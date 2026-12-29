@@ -48,6 +48,7 @@ export interface Fk {
 export interface TableInfo {
   name: string;
   cols: string[];
+  nullable: Set<string>;
   pk: string[];
   fks: Fk[];
 }
@@ -67,12 +68,15 @@ export async function introspect(c: Client): Promise<Map<string, TableInfo>> {
        where table_schema='public' and table_type='BASE TABLE' and table_name <> '_prisma_migrations' order by 1`,
     )
   ).rows.map((r) => r.table_name as string);
-  const map = new Map<string, TableInfo>(tables.map((t) => [t, { name: t, cols: [], pk: [], fks: [] }]));
+  const map = new Map<string, TableInfo>(tables.map((t) => [t, { name: t, cols: [], nullable: new Set<string>(), pk: [], fks: [] }]));
   for (const r of (
     await c.query(
-      `select table_name, column_name from information_schema.columns where table_schema='public' order by table_name, ordinal_position`,
+      `select table_name, column_name, is_nullable from information_schema.columns where table_schema='public' order by table_name, ordinal_position`,
     )
-  ).rows) map.get(r.table_name)?.cols.push(r.column_name);
+  ).rows) {
+    map.get(r.table_name)?.cols.push(r.column_name);
+    if (r.is_nullable === 'YES') map.get(r.table_name)?.nullable.add(r.column_name);
+  }
   for (const r of (
     await c.query(
       `select cl.relname tbl, a.attname col
@@ -166,9 +170,9 @@ async function ledgerTotals(c: Client, groupFilter: boolean, groupId?: string) {
   await c.query('savepoint t').catch(() => undefined);
   return {
     accountTransactions: await one(
-      `select count(*)::int n, coalesce(sum("debitAmount"),0)::text debit, coalesce(sum("creditAmount"),0)::text credit from "AccountTransaction"${w}`,
+      `select count(*)::int n, round(coalesce(sum("debitAmount"::numeric),0),2)::text debit, round(coalesce(sum("creditAmount"::numeric),0),2)::text credit from "AccountTransaction"${w}`,
     ),
-    accounts: await one(`select count(*)::int n, coalesce(sum("balance"),0)::text balance from "Account"${w}`),
+    accounts: await one(`select count(*)::int n, round(coalesce(sum("balance"::numeric),0),2)::text balance from "Account"${w}`),
   };
 }
 
@@ -198,6 +202,7 @@ export async function exportGroup(c: Client, groupRef: string, outDir: string) {
       source: group,
       lastMigration: await lastMigration(c),
       tables: [] as any[],
+      nulledReferences: [] as { table: string; column: string; rows: number }[],
     };
     const cloudUrls = new Set<string>();
 
@@ -209,7 +214,37 @@ export async function exportGroup(c: Client, groupRef: string, outDir: string) {
       // values that cannot travel are nulled in the SELECT itself, so the text stays exactly what
       // row_to_json produces (the verifier re-reads rows the same way)
       const blank = BLANKED[t.name] ?? {};
-      const select = t.cols.map((col) => (col in blank ? `null as ${q(col)}` : q(col))).join(', ');
+      const inlineId = (x: string) => x.replace(/\$1/g, `'${group.id.replace(/'/g, "''")}'`);
+      const select = t.cols
+        .map((col) => {
+          if (col in blank) return `null as ${q(col)}`;
+          // A reference to a row we are NOT moving (typically an audit trail pointing at a superadmin
+          // from the platform team) would be a broken link on the new server: such nullable references
+          // are set to NULL; a mandatory one stops the export instead.
+          const fk = t.fks.find((f) => f.col === col);
+          const parent = fk && cls.get(fk.refTable);
+          if (!fk || !parent || parent.kind === 'reference' || !parent.where || fk.refTable === t.name) return q(col);
+          const inParent = `${q(col)} in (select ${q(fk.refCol)} from ${q(parent.name)} where ${inlineId(parent.where)})`;
+          return t.nullable.has(col) ? `case when ${inParent} then ${q(col)} end as ${q(col)}` : q(col);
+        })
+        .join(', ');
+      for (const col of t.cols) {
+        const fk = t.fks.find((f) => f.col === col);
+        const parent = fk && cls.get(fk.refTable);
+        if (!fk || !parent || parent.kind === 'reference' || !parent.where || fk.refTable === t.name || col in blank) continue;
+        const dangling = Number(
+          (
+            await c.query(
+              `select count(*) n from ${q(t.name)} where (${inlineId(t.where!)}) and ${q(col)} is not null and ${q(col)} not in (select ${q(fk.refCol)} from ${q(parent.name)} where ${inlineId(parent.where)})`,
+            )
+          ).rows[0].n,
+        );
+        if (!dangling) continue;
+        if (!t.nullable.has(col)) {
+          throw new Error(`${t.name}.${col}: ${dangling} rows point to ${fk.refTable} rows outside this group and the column is mandatory — cannot move this group cleanly.`);
+        }
+        manifest.nulledReferences.push({ table: t.name, column: col, rows: dangling });
+      }
       const sql = `select ${select} from ${q(t.name)}${t.where ? ` where ${t.where}` : ''} order by ${orderBy(t)}`;
       // server-side cursor: big tables never sit in memory. DECLARE cannot take bind parameters,
       // so the group id (already looked up in the database) is inlined, escaped.
@@ -337,6 +372,15 @@ export async function verifyGroup(c: Client, dir: string) {
     const info = tables.get(t.name);
     if (!info) {
       problems.push(`${t.name}: table missing in target`);
+      continue;
+    }
+    if (t.kind === 'reference' && info.pk.length === 1) {
+      // Shared reference data may legitimately grow or be refreshed by the standalone's own seeders after a
+      // restart, so check that every exported row is still there instead of comparing the whole table.
+      const ids = readLines(path.join(dir, 'data', `${t.name}.ndjson`)).map((l) => JSON.parse(l)[info.pk[0]]);
+      const present = ids.length ? Number((await c.query(`select count(*) n from ${q(t.name)} where ${q(info.pk[0])} = any($1)`, [ids])).rows[0].n) : 0;
+      if (present !== ids.length) problems.push(`${t.name}: ${ids.length - present} exported rows are missing in the target`);
+      rows.push({ table: t.name, rows: present, ok: present === ids.length });
       continue;
     }
     const expected = imported?.tables.find((x: any) => x.name === t.name) ?? t;

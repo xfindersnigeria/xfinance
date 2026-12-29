@@ -36,6 +36,10 @@ d('group migration (integration)', () => {
     await prisma.accountTransaction.create({ data: { date: new Date('2026-03-01'), description: 'dep', type: types[0], accountId: acct.id, debitAmount: 1234.56, entityId: e.id, groupId: g.id } });
     await prisma.emailSettings.create({ data: { entityId: e.id, groupId: g.id, smtpHost: 'h', smtpPassword: 'ENCRYPTED' } }).catch(() => undefined);
     await prisma.subscription.create({ data: { groupId: g.id, subscriptionTierId: ids.tier, tierName: 'T', maxUsers: 1, maxEntities: 1 } });
+    // an audit row of this group written by a platform superadmin (a user that is NOT part of the group)
+    const platformUser = await prisma.user.create({ data: { email: `platform${k}${sfx}@t.co`, password: 'hash', systemRole: 'superadmin' } });
+    await prisma.auditLog.create({ data: { userId: platformUser.id, groupId: g.id, module: 'm', method: 'POST', action: 'a', resourceType: 'r', resourceId: 'x', changes: {} } });
+    ids[`platform${k}`] = platformUser.id;
     return { groupId: g.id, entityId: e.id };
   };
 
@@ -71,10 +75,11 @@ d('group migration (integration)', () => {
         for (const k of ['a', 'b']) {
           const g = ids[k]?.groupId;
           if (!g) continue;
-          for (const t of ['accountTransaction', 'account', 'accountSubCategory', 'accountCategory', 'emailSettings', 'customer', 'user', 'subscription', 'entity']) {
+          for (const t of ['auditLog', 'accountTransaction', 'account', 'accountSubCategory', 'accountCategory', 'emailSettings', 'customer', 'user', 'subscription', 'entity']) {
             await prisma[t].deleteMany({ where: { groupId: g } }).catch(() => undefined);
           }
           await prisma.group.delete({ where: { id: g } }).catch(() => undefined);
+          await prisma.user.delete({ where: { id: ids[`platform${k}`] } }).catch(() => undefined);
         }
         await prisma.subscriptionTier.delete({ where: { id: ids.tier } }).catch(() => undefined);
         await prisma.$disconnect();
@@ -113,6 +118,9 @@ d('group migration (integration)', () => {
     expect(groupRow.subscriptionId).toBeNull();
     expect(fs.readFileSync(path.join(dir, 'cloudinary-assets.txt'), 'utf8')).toContain('oldcloud');
     expect(m.ledger.accountTransactions.debit).toBe('1234.56');
+    // the audit row stays, but it no longer points at the platform user who is not moving
+    expect(m.nulledReferences).toEqual([{ table: 'AuditLog', column: 'userId', rows: 1 }]);
+    expect(fs.readFileSync(path.join(dir, 'data', 'AuditLog.ndjson'), 'utf8')).not.toContain(ids.platforma);
   });
 
   it('imports into a fresh database, rewrites the Cloudinary account, and verifies clean', async () => {

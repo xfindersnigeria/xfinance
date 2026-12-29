@@ -114,7 +114,19 @@ npm run copy:cloudinary -- --list /tmp/hunslow/cloudinary-assets.txt --apply  # 
 
 **Rehearsed (local Postgres 16, two seeded databases):** classification found 4 shared reference tables (modules, actions, permissions, account types) and 7 child tables; after import the shared-table ids equal the source's, and re-running the standalone seeders afterwards creates no duplicates and changes no ids (the only extra row is the global admin role template, expected). Tamper test: a changed balance is caught. Automated in `group-migration.integration.spec.ts`.
 
-**Still to do before the real date:** run the above on a restore of the real production backup (Hunslow's actual size and oddities), time it, and record the numbers here.
+**Rehearsed on Hunslow's real data (2026-12-29, restore of the production backup, local only):**
+- Size: 81 tables, 5,848 rows (20 entities, 2,441 accounts, 802 ledger rows, 401 journals, 249 expenses, 918 audit rows, 5 users), whole shared database 21 MB. **Export 2 s, import 1 s, verify 1 s.**
+- Result: `VERIFIED: 81 tables identical, 0 broken links, ledger totals equal`, straight after import **and again after restarting the standalone seeders**. An independent SQL comparison (counts, per-account balance hash, user email+password-hash hash) agreed. The target held no other group, no subscription and no SMTP password.
+- Ledger: debits = credits = 6,986,367,300.09; account balances sum 5,310,200,473.58 (identical on both sides).
+- The standalone API booted on the migrated database with no `DEFAULT_GROUP_ID`: "tenant locked to group Hunslow", public branding (colour, logo with the rewritten Cloudinary account) served, login endpoint rejecting a wrong password.
+- Files: 4 Cloudinary files in total (logo, entity logos, login background) — a trivial copy.
+- Real-data findings, now fixed and covered by the test suite:
+  1. 367 of Hunslow's audit rows were written by a platform superadmin who is not part of the group; those user ids would have been broken links on the new server. The export now sets such optional references to NULL, records them in `manifest.json` (`nulledReferences`), and stops with an explanation if a *mandatory* reference would dangle.
+  2. Ledger totals compared as floats differed in the last digit because rows are summed in a different order; totals are now compared exactly (as decimals).
+  3. Shared reference tables (e.g. 280 permissions the standalone seeders add, which production never had) are verified as "every exported row still present", so a restart does not make verification fail.
+- Note for the client conversation: audit entries will no longer show *which platform engineer* acted on their data in the past (names dropped, entries kept).
+
+**Still to do before the real date:** repeat the rehearsal on a fresh backup a few days before cutover (data will have grown), and do one dry run on the client's actual server.
 
 ## 9. File storage: Cloudinary today, R2 later (note only)
 
