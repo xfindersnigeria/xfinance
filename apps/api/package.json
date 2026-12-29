@@ -33,6 +33,7 @@
     "backfill:asset-accounts": "ts-node seeders/backfill-asset-accounts.ts",
     "backfill:transaction-dates": "ts-node seeders/backfill-transaction-dates.ts",
     "backfill:sales-setup": "ts-node seeders/backfill-sales-setup.ts",
+    "backfill:default-accounts": "ts-node seeders/backfill-default-accounts.ts",
     "backfill:standard-accounts": "ts-node seeders/backfill-standard-accounts.ts"
   },
   "dependencies": {

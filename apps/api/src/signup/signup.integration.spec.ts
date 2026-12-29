@@ -81,6 +81,11 @@ d('signup (integration)', () => {
     expect(entity).toMatchObject({ name: 'Abuja Branch', currency: 'NGN', yearEnd: 'December 31' });
     expect((await prisma.settings.findFirst({ where: { entityId: entity.id } })).baseCurrency).toBe('NGN');
 
+    // the accounts the postings depend on exist next to the client's standard accounts (regression:
+    // the standard accounts seeder used to make the default seeder skip whole subcategories)
+    const codes = (await prisma.account.findMany({ where: { entityId: entity.id }, select: { code: true } })).map((a: any) => a.code);
+    expect(codes).toEqual(expect.arrayContaining(['2110-01', '3140-01', '4120-01', '5210-01', '5260-01']));
+    expect(codes).toContain('3140-02');
     const sub = await prisma.subscription.findUnique({ where: { groupId: group.id } });
     expect(sub.subscriptionTierId).toBe(paidTier.id);
     expect(sub.usedEntities).toBe(1);

@@ -56,11 +56,15 @@ async function seedDefaultEntityAccounts(entityId: string, groupId: string) {
 
     for (const subCategory of subCategories) {
       try {
-        // Check if account already exists for this entity and subcategory
+        // Is THIS default account already there? (Not "any account in the subcategory": the client's
+        // standard accounts are created first and live in the same subcategories, and skipping on
+        // those left new entities without 2110-01 Accounts Payable, 3140-01 Opening Balance,
+        // 4120-01 Service Revenue, 5210-01, 5260-01 ... which bills, receipts, payroll, depreciation
+        // and opening balances post to.)
         const existingAccount = await prisma.account.findFirst({
           where: {
             entityId,
-            subCategoryId: subCategory.id,
+            OR: [{ code: `${subCategory.code}-01` }, { subCategoryId: subCategory.id, name: subCategory.name }],
           },
         });
 
