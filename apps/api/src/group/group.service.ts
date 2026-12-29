@@ -183,7 +183,7 @@ export class GroupService {
     const skip = (page - 1) * limit;
     const search = query.search || '';
 
-    // Build where clause for search
+    // Build where clause for search + status
     const where: any = {};
     if (search) {
       where.OR = [
@@ -192,6 +192,9 @@ export class GroupService {
         { industry: { contains: search, mode: 'insensitive' } },
       ];
     }
+    const { cutoff, paidGroupIds } = await this.statusContext();
+    const statusWhere = this.statusWhere(query.status, cutoff, paidGroupIds);
+    if (statusWhere) where.AND = [statusWhere];
 
     // Avoid starting a DB transaction for simple reads — some serverless DB
     // providers (e.g. Neon) can error when many transactions are started.
@@ -211,9 +214,12 @@ export class GroupService {
           subscription: {
             select: {
               isActive: true,
+              billingExempt: true,
+              startDate: true,
               tier: {
                 select: {
                   monthlyPrice: true,
+                  yearlyPrice: true,
                   name: true,
                 },
               },
@@ -224,16 +230,41 @@ export class GroupService {
       this.prisma.group.count({ where }),
     ]);
 
+    // Latest paid cycle per group on this page (yearly plans count 1/12 per month)
+    const latestPaid = await this.prisma.subscriptionPayment.findMany({
+      where: { groupId: { in: data.map((g: any) => g.id) }, status: 'Paid' },
+      orderBy: { paidAt: 'desc' },
+      select: { groupId: true, billingCycle: true },
+    });
+    const cycleByGroup = new Map<string, string>();
+    for (const p of latestPaid) {
+      if (!cycleByGroup.has(p.groupId)) cycleByGroup.set(p.groupId, p.billingCycle);
+    }
+
     // Enhance data with user count, entity count, and MRR (monthly recurring revenue)
-    const enrichedGroups = data.map((group: any) => ({
-      ...group,
-      userCount: group._count.users,
-      entityCount: group._count.entities,
-      mrr: group.subscription?.tier?.monthlyPrice ? Math.floor(group.subscription.tier.monthlyPrice) : 0, // Convert from cents to currency
-      subscriptionStatus: group.subscription?.isActive ? 'active' : 'inactive',
-      plan: group.subscription?.tier?.name || 'free',
-      _count: undefined, // Remove the raw count object from response
-    }));
+    const enrichedGroups = data.map((group: any) => {
+      const sub = group.subscription;
+      const status = this.statusOf(sub, group.id, cutoff, paidGroupIds);
+      // MRR = what a paying (not trial, not legacy) group pays per month
+      let mrr = 0;
+      if (status === 'Active' && sub && !sub.billingExempt) {
+        const yearly = cycleByGroup.get(group.id) === 'Annual' && sub.tier?.yearlyPrice;
+        mrr = yearly
+          ? Math.round(sub.tier.yearlyPrice / 12)
+          : Math.round(sub.tier?.monthlyPrice || 0);
+      }
+      return {
+        ...group,
+        userCount: group._count.users,
+        entityCount: group._count.entities,
+        mrr,
+        status,
+        subscriptionStatus: status.toLowerCase(),
+        billingExempt: !!sub?.billingExempt,
+        plan: sub?.billingExempt ? 'Legacy' : sub?.tier?.name || 'No plan',
+        _count: undefined, // Remove the raw count object from response
+      };
+    });
 
     return {
       groups: enrichedGroups,
@@ -370,6 +401,66 @@ export class GroupService {
   }
 
   /**
+   * A group's status, one rule for the table, its filter and the stat cards:
+   *  - Suspended: subscription switched off
+   *  - Trial: on, not legacy, started within the trial window, never paid
+   *  - Active: everything else that is on (legacy groups are always Active)
+   */
+  private async statusContext() {
+    const settings = await (this.prisma as any).subscriptionSettings.findFirst();
+    const trialDurationDays = settings?.trialDurationDays || 14;
+    const cutoff = new Date(Date.now() - trialDurationDays * 24 * 60 * 60 * 1000);
+    const paid = await this.prisma.subscriptionPayment.findMany({
+      where: { status: 'Paid' },
+      distinct: ['groupId'],
+      select: { groupId: true },
+    });
+    return { cutoff, paidGroupIds: paid.map((p) => p.groupId) };
+  }
+
+  private statusOf(
+    sub: { isActive: boolean; billingExempt: boolean; startDate: Date } | null,
+    groupId: string,
+    cutoff: Date,
+    paidGroupIds: string[],
+  ): 'Active' | 'Trial' | 'Suspended' | 'No plan' {
+    if (!sub) return 'No plan';
+    if (!sub.isActive) return 'Suspended';
+    if (sub.billingExempt) return 'Active';
+    if (sub.startDate >= cutoff && !paidGroupIds.includes(groupId)) return 'Trial';
+    return 'Active';
+  }
+
+  private statusWhere(
+    status: string | undefined,
+    cutoff: Date,
+    paidGroupIds: string[],
+  ): Prisma.GroupWhereInput | undefined {
+    switch (status) {
+      case 'Suspended':
+        return { subscription: { is: { isActive: false } } };
+      case 'Trial':
+        return {
+          id: { notIn: paidGroupIds },
+          subscription: {
+            is: { isActive: true, billingExempt: false, startDate: { gte: cutoff } },
+          },
+        };
+      case 'Active':
+        return {
+          subscription: { is: { isActive: true } },
+          OR: [
+            { subscription: { is: { billingExempt: true } } },
+            { subscription: { is: { startDate: { lt: cutoff } } } },
+            { id: { in: paidGroupIds } },
+          ],
+        };
+      default:
+        return undefined;
+    }
+  }
+
+  /**
    * Get superadmin dashboard group statistics
    * Returns: Total groups, Active, Trial, Suspended
    * Cached for 1 hour
@@ -382,45 +473,21 @@ export class GroupService {
     if (cached) return cached;
 
     try {
-      // Get subscription settings for trial duration
-      const settings = await (this.prisma as any).subscriptionSettings.findFirst();
-      const trialDurationDays = settings?.trialDurationDays || 14;
-      const trialEndDate = new Date(Date.now() - trialDurationDays * 24 * 60 * 60 * 1000);
+      // Same rule as the Groups table (see statusWhere), so the cards and
+      // the table can never disagree.
+      const { cutoff, paidGroupIds } = await this.statusContext();
+      const count = (status: string) =>
+        this.prisma.group.count({
+          where: this.statusWhere(status, cutoff, paidGroupIds) as any,
+        });
 
-      // 1. Total groups count
-      const totalGroups = await this.prisma.group.count();
-
-      // 2. Active groups - subscription is active and not in trial
-      const activeGroups = await this.prisma.group.count({
-        where: {
-          subscription: {
-            isActive: true,
-            startDate: {
-              lt: trialEndDate, // Started before trial period
-            },
-          },
-        },
-      });
-
-      // 3. Trial groups - subscription exists but within trial period
-      const trialGroups = await this.prisma.group.count({
-        where: {
-          subscription: {
-            startDate: {
-              gte: trialEndDate, // Started within trial period
-            },
-          },
-        },
-      });
-
-      // 4. Suspended groups - subscription is inactive
-      const suspendedGroups = await this.prisma.group.count({
-        where: {
-          subscription: {
-            isActive: false,
-          },
-        },
-      });
+      const [totalGroups, activeGroups, trialGroups, suspendedGroups] =
+        await Promise.all([
+          this.prisma.group.count(),
+          count('Active'),
+          count('Trial'),
+          count('Suspended'),
+        ]);
 
       const stats = {
         totalGroups,

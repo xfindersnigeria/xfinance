@@ -17,6 +17,7 @@ import {
 import { DateFilterEnum, DateFilterHelper, DateRange } from './dto/date-filter.dto';
 import { CacheService } from '@/cache/cache.service';
 import { CacheInvalidationService } from '@/cache/cache-invalidation.service';
+import { mrrLines, sumMrr } from '../group/mrr.util';
 
 @Injectable()
 export class AnalyticsService {
@@ -1020,15 +1021,8 @@ export class AnalyticsService {
           where: { isActive: true },
         }),
 
-        // Total MRR (sum of all subscription tier prices) - fetch with tier then sum manually
-        this.prisma.subscription.findMany({
-          where: { isActive: true },
-          select: {
-            tier: {
-              select: { monthlyPrice: true },
-            },
-          },
-        }),
+        // Total MRR: paying groups only (no trials, no legacy), whole naira
+        mrrLines(this.prisma),
 
         // Plan distribution (count by subscription tier)
         (this.prisma as any).subscription.groupBy({
@@ -1054,6 +1048,7 @@ export class AnalyticsService {
             subscription: {
               select: {
                 isActive: true,
+                billingExempt: true,
                 tier: {
                   select: {
                     name: true,
@@ -1095,10 +1090,7 @@ export class AnalyticsService {
         }),
       ]);
 
-      // Calculate MRR from fetched subscription data (convert from cents to currency)
-      const totalMRR = totalMRRData.reduce((sum: number, sub: any) => {
-        return sum + (sub.tier?.monthlyPrice || 0);
-      }, 0);
+      const totalMRR = sumMrr(totalMRRData);
 
       // Get tier information with names
       const tiersWithNames = await Promise.all(
@@ -1154,33 +1146,12 @@ export class AnalyticsService {
       const churnedCount = churned30DaysData.filter((record: any) => record.previousTierName).length;
       const churnRate = totalActive > 0 ? Math.round((churnedCount / totalActive) * 100 * 10) / 10 : 0;
 
-      // Revenue growth - fetch previous month subscriptions and sum their tier prices
-      const prevMonthSubscriptions = await this.prisma.subscription.findMany({
-        where: {
-          isActive: true,
-          startDate: {
-            gte: startOfLastMonth,
-            lt: startOfMonth,
-          },
-        },
-        select: {
-          tier: {
-            select: { monthlyPrice: true },
-          },
-        },
-      });
-
-      const prevMonthMRR = prevMonthSubscriptions.reduce((sum: number, sub: any) => {
-        return sum + (sub.tier?.monthlyPrice || 0);
-      }, 0);
+      // Revenue growth: MRR now vs MRR from subscriptions that existed at the start of this month
+      const prevMonthMRR = sumMrr(await mrrLines(this.prisma, startOfMonth));
 
       const revenueGrowth =
         prevMonthMRR > 0
-          ? Math.round(
-              (((totalMRR / 100 - prevMonthMRR / 100) /
-                (prevMonthMRR / 100)) *
-                100),
-            )
+          ? Math.round(((totalMRR - prevMonthMRR) / prevMonthMRR) * 100)
           : 0;
 
       // Get monthly revenue trend for last 12 months
@@ -1191,26 +1162,13 @@ export class AnalyticsService {
         const monthStart = new Date(monthDate.getFullYear(), monthDate.getMonth(), 1);
         const monthEnd = new Date(monthDate.getFullYear(), monthDate.getMonth() + 1, 0, 23, 59, 59, 999);
 
-        const monthSubscriptions = await this.prisma.subscription.findMany({
-          where: {
-            isActive: true,
-            startDate: { lte: monthEnd },
-          },
-          select: {
-            tier: { select: { monthlyPrice: true } },
-          },
-        });
-
-        const monthMRR = monthSubscriptions.reduce(
-          (sum: number, sub: any) => sum + (sub.tier?.monthlyPrice || 0),
-          0,
-        );
+        const monthMRR = sumMrr(await mrrLines(this.prisma, monthEnd));
 
         const month = monthStart.toLocaleString('default', { month: 'short' });
         const year = monthStart.getFullYear();
         monthlyRevenueTrend.push({
           month: `${month} '${year.toString().slice(-2)}`,
-          revenue: Math.floor(monthMRR / 100),
+          revenue: monthMRR,
         });
       }
 
@@ -1249,7 +1207,7 @@ export class AnalyticsService {
             icon: 'users',
           },
           monthlyRevenue: {
-            value: Math.floor(totalMRR / 100), // Convert from cents
+            value: totalMRR, // whole naira
             growth: revenueGrowth,
             icon: 'dollar',
             currency: '₦',
@@ -1272,11 +1230,15 @@ export class AnalyticsService {
           name: group.name,
           createdAt: group.createdAt,
           userCount: group._count.users,
-          mrr: group.subscription?.tier?.monthlyPrice
-            ? Math.floor(group.subscription.tier.monthlyPrice / 100)
-            : 0,
-          plan: group.subscription?.tier?.name || 'Free',
-          status: group.subscription?.isActive ? 'Active' : 'Trial',
+          mrr: totalMRRData.find((l: any) => l.groupId === group.id)?.mrr ?? 0,
+          plan: group.subscription?.billingExempt ? 'Legacy' : group.subscription?.tier?.name || 'No plan',
+          status: !group.subscription
+            ? 'No plan'
+            : !group.subscription.isActive
+              ? 'Suspended'
+              : group.subscription.billingExempt || totalMRRData.some((l: any) => l.groupId === group.id)
+                ? 'Active'
+                : 'Trial',
         })),
         timestamp: new Date(),
       };

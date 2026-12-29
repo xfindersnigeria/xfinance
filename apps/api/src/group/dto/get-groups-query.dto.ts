@@ -33,4 +33,12 @@ export class GetGroupsQueryDto {
   @IsOptional()
   @IsString()
   search?: string;
+
+  @ApiPropertyOptional({
+    example: 'Trial',
+    description: 'Filter by subscription status: Active, Trial or Suspended',
+  })
+  @IsOptional()
+  @IsString()
+  status?: string;
 }

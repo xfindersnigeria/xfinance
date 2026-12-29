@@ -51,6 +51,8 @@ export type Group = {
   userCount: string;
   entityCount: string;
   mrr: string;
+  plan?: string;
+  status?: string;
   subdomain: string;
 
   email: string;

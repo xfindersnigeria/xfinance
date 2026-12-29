@@ -11,6 +11,7 @@ import { PubsubService } from '../cache/pubsub.service';
 import { BullmqService } from '@/bullmq/bullmq.service';
 
 import { MenuService } from '../menu/menu.service';
+import { mrrLines, sumMrr } from '../group/mrr.util';
 
 const LEGACY_TIER_NAME = 'Legacy';
 
@@ -1584,19 +1585,13 @@ export class SubscriptionService {
 
       const totalActiveSubscriptions = activeSubscriptions.length;
 
-      // 2. Calculate total MRR (using monthlyPrice if available)
-      let totalMRR = 0;
-      activeSubscriptions.forEach((sub) => {
-        if (sub.tier.monthlyPrice) {
-          totalMRR += sub.tier.monthlyPrice;
-        }
-      });
+      // 2. MRR: paying groups only (no trials, no legacy), whole naira
+      const lines = await mrrLines(this.prisma);
+      const totalMRR = sumMrr(lines);
 
-      // 3. Calculate average revenue per customer
-      let avgRevenuePerCustomer = 0;
-      if (totalActiveSubscriptions > 0) {
-        avgRevenuePerCustomer = Math.round(totalMRR / totalActiveSubscriptions);
-      }
+      // 3. Average revenue per paying customer
+      const avgRevenuePerCustomer =
+        lines.length > 0 ? Math.round(totalMRR / lines.length) : 0;
 
       // 4. Calculate trial conversion rate
       // Trial conversions = groups that upgraded/downgraded from initial subscription
@@ -1628,18 +1623,18 @@ export class SubscriptionService {
       });
 
       const stats = {
-        totalMRR, // in cents
-        totalMRRFormatted: `₦${(totalMRR / 100).toLocaleString('en-NG')}`,
+        totalMRR, // whole naira
+        totalMRRFormatted: `₦${totalMRR.toLocaleString('en-NG')}`,
         activeSubscriptions: totalActiveSubscriptions,
         trialConversions: trialConversionRate, // percentage
-        avgRevenuePerCustomer, // in cents
-        avgRevenuePerCustomerFormatted: `₦${(avgRevenuePerCustomer / 100).toLocaleString('en-NG')}`,
+        avgRevenuePerCustomer, // whole naira
+        avgRevenuePerCustomerFormatted: `₦${avgRevenuePerCustomer.toLocaleString('en-NG')}`,
         tierBreakdown: tierDistribution.map((tier) => ({
           tierId: tier.id,
           tierName: tier.name,
           monthlyPrice: tier.monthlyPrice,
           activeCount: tier.subscriptions.length,
-          mrr: (tier.monthlyPrice || 0) * tier.subscriptions.length,
+          mrr: lines.filter((l) => l.tierId === tier.id).reduce((s, l) => s + l.mrr, 0),
         })),
         timestamp: new Date(),
       };

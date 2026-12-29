@@ -46,23 +46,17 @@ interface GroupRow {
  * Maps backend fields to frontend table fields
  */
 function transformGroupToRow(group: Group): GroupRow {
-  // Map subscription ID to plan tier (capitalize first letter)
-  const getPlanTier = (subscriptionId?: string | null): string => {
-    if (!subscriptionId) return 'Professional';
-    return subscriptionId.charAt(0).toUpperCase() + subscriptionId.slice(1);
-  };
-
   return {
     id: group.id,
     groupName: group.name || group.legalName || 'Unknown',
     groupCode: `GRP-${group.id.slice(0, 6).toUpperCase()}`,
     legalName: group.legalName || '',
     industry: group.industry || 'N/A',
-    plan: getPlanTier(group.subscriptionId),
+    plan: group.plan || 'No plan',
     entities: Number(group.entityCount),
     users: Number(group.userCount),
     mrr: String(group.mrr),
-    status: 'Active',
+    status: group.status || 'Active',
     lastActive: group.updatedAt ? new Date(group.updatedAt).toLocaleDateString() : new Date(group.createdAt).toLocaleDateString(),
     address: group.address || '',
     city: group.city || '',
@@ -92,6 +86,8 @@ function getPlanColor(plan: string) {
       return "bg-indigo-100 text-indigo-800";
     case "Starter":
       return "bg-blue-100 text-primary";
+    case "Legacy":
+      return "bg-amber-100 text-amber-800";
     default:
       return "bg-gray-100 text-gray-800";
   }
