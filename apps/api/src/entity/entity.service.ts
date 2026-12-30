@@ -277,7 +277,41 @@ export class EntityService {
   async remove(id: string, effectiveGroupId: string) {
     await this.findOne(id, effectiveGroupId); // Reuse findOne to check for existence and permission
 
-    const result = await this.prisma.entity.delete({ where: { id } });
+    // Deleting an entity cascades into its whole ledger, so refuse when it has
+    // real activity, and name what is in the way for the records the database
+    // protects (those used to surface as a bare "Internal server error").
+    const [txns, journals, invoices, bills, expenses, receipts, received, made, projects, milestones, team, leaves] =
+      await Promise.all([
+        this.prisma.accountTransaction.count({ where: { entityId: id } }),
+        this.prisma.journal.count({ where: { entityId: id } }),
+        this.prisma.invoice.count({ where: { entityId: id } }),
+        this.prisma.bills.count({ where: { entityId: id } }),
+        this.prisma.expenses.count({ where: { entityId: id } }),
+        this.prisma.receipt.count({ where: { entityId: id } }),
+        this.prisma.paymentReceived.count({ where: { entityId: id } }),
+        this.prisma.paymentMade.count({ where: { entityId: id } }),
+        this.prisma.project.count({ where: { entityId: id } }),
+        this.prisma.milestone.count({ where: { entityId: id } }),
+        this.prisma.teamMember.count({ where: { entityId: id } }),
+        this.prisma.leave.count({ where: { entityId: id } }),
+      ]);
+    const inTheWay = Object.entries({
+      'ledger entries': txns, journals, invoices, bills, expenses, receipts,
+      'payments received': received, 'payments made': made, projects, milestones,
+      'team members': team, 'leave records': leaves,
+    }).filter(([, n]) => n > 0).map(([k, n]) => `${n} ${k}`);
+    if (inTheWay.length) {
+      throw new HttpException(
+        `This entity cannot be deleted because it has ${inTheWay.join(', ')}. Deleting it would erase its books.`,
+        HttpStatus.CONFLICT,
+      );
+    }
+
+    // Settings has no cascade, so it goes in the same transaction
+    const result = await this.prisma.$transaction(async (tx) => {
+      await tx.settings.deleteMany({ where: { entityId: id } });
+      return tx.entity.delete({ where: { id } });
+    });
 
     await this.subscriptionService.decrementEntityCount(effectiveGroupId);
 

@@ -70,7 +70,20 @@ export const apiClient = async <T>(
 // console.log(url, defaultOptions)
   const response = await fetch(url, defaultOptions);
 
-  const responseData = await response.json();
+  // A proxy (nginx, Next) can answer with an HTML page, e.g. 413 for a big upload
+  let responseData: any;
+  try {
+    responseData = await response.json();
+  } catch {
+    if (response.status === 413) {
+      throw new Error('The file you are uploading is too large. Please choose a smaller one.');
+    }
+    throw new Error(
+      response.ok
+        ? 'The server sent an unreadable response. Please try again.'
+        : `The server could not complete the request (error ${response.status}). Please try again.`,
+    );
+  }
 
   if (!response.ok) {
     // Handle the standardized error response from the backend
