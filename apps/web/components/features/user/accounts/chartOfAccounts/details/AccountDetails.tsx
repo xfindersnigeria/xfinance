@@ -8,6 +8,7 @@ import { AccountProfile, AccountStats, AccountApiResponse } from "./types";
 import { useAccount, useAccountTransactionsByAccountId } from "@/lib/api/hooks/useAccounts";
 import { useParams, useRouter } from "next/navigation";
 import { Skeleton } from "@/components/ui/skeleton";
+import { useEntityBaseCurrency } from "@/lib/api/hooks/useCurrencyFormat";
 
 // Mock Data (Fallback)
 const mockProfile: AccountProfile = {
@@ -29,6 +30,7 @@ const mockStats: AccountStats = {
 };
 
 export default function AccountDetails() {
+  const entityCurrency = useEntityBaseCurrency();
   const params = useParams();
   const router = useRouter();
   const accountId = params?.id ? params.id.toString() : "";
@@ -60,9 +62,9 @@ export default function AccountDetails() {
       categoryName: accountData.categoryName,
       description: accountData.description,
       balance: accountData.balance || 0,
-      currency: accountData.currency || "NGN",
+      currency: accountData.currency || entityCurrency || "NGN",
     };
-  }, [accountData]);
+  }, [accountData, entityCurrency]);
 
   // Derive Stats Data — sum actual transaction amounts rather than guessing from net balance
   const stats: AccountStats & { transactionCount: number } = useMemo(() => {
@@ -82,9 +84,9 @@ export default function AccountDetails() {
       totalDebits,
       totalCredits,
       transactionCount: transactions.length,
-      currency: accountData.currency || "NGN",
+      currency: accountData.currency || entityCurrency || "NGN",
     };
-  }, [accountData, transactions]);
+  }, [accountData, transactions, entityCurrency]);
 
   if (accountLoading) {
     return (

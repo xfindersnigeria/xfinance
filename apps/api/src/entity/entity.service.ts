@@ -43,6 +43,14 @@ export class EntityService {
     effectiveGroupId: string,
     file?: Express.Multer.File,
   ) {
+    // The plan's entity limit (this check was missing: any plan could add entities)
+    const limit = await this.subscriptionService.checkEntityLimit(effectiveGroupId, 1);
+    if (!limit.allowed) {
+      throw new ForbiddenException(
+        `${limit.message} Upgrade your plan to add more entities.`,
+      );
+    }
+
     try {
       let logo: any = undefined;
 

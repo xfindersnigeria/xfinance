@@ -1085,6 +1085,22 @@ export class SubscriptionService {
       // console.log(`📋 Queued module reassignment job ${job.id} for tier ${updatedTier.name}`);
     }
 
+    // Subscriptions keep a copy of the plan name; a rename has to reach them or
+    // every group on this plan keeps showing the old name.
+    if (updateData.name !== undefined && updateData.name !== tier.name) {
+      const affected = await this.prisma.subscription.findMany({
+        where: { subscriptionTierId: tierId },
+        select: { groupId: true },
+      });
+      await this.prisma.subscription.updateMany({
+        where: { subscriptionTierId: tierId },
+        data: { tierName: updatedTier.name },
+      });
+      for (const { groupId } of affected) {
+        await this.cacheService.delete(`sub:${groupId}:tier`);
+      }
+    }
+
     // Plan edits (name, price, limits) must show up on the plan pages and in the MRR stats
     await this.cacheService.delete('subscription:packages:all');
     await this.cacheService.delete('subscription:superadmin:stats');

@@ -3,6 +3,7 @@
 import { Button } from "@/components/ui/button";
 import { Entity, EntityImpersonationPayload } from "@/lib/types";
 import { FilterOption } from "@/lib/api/services/analyticsService";
+import { useEntityBaseCurrency } from "@/lib/api/hooks/useCurrencyFormat";
 
 interface DashboardHeaderProps {
   entity: EntityImpersonationPayload | null;
@@ -23,6 +24,7 @@ export default function DashboardHeader({
   filters,
   onFiltersChange,
 }: DashboardHeaderProps) {
+  const baseCurrency = useEntityBaseCurrency();
   return (
     <div className="flex items-start justify-between">
       <div>
@@ -35,7 +37,7 @@ export default function DashboardHeader({
       </div>
       <div className="flex items-center gap-2">
         <Button variant="outline" className="rounded-full">
-          Currency: {"NGN"}
+          Currency: {baseCurrency || "—"}
         </Button>
         <Button variant="outline" className="rounded-full">
           FY {new Date().getFullYear()}

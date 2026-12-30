@@ -32,15 +32,22 @@ export function CurrentSubscriptionCard() {
     );
   }
 
-  const unlimitedUsers = subscription.maxUsers == null || subscription.maxUsers < 0;
-  const usagePercentage = unlimitedUsers ? '0.0' : (subscription?.usedUsers / subscription?.maxUsers * 100).toFixed(1);
+  // Limits: null or negative = unlimited. The bar is capped at 100%.
+  const usageRow = (used: number, max: number | null | undefined) => {
+    const unlimited = max == null || max < 0;
+    const pct = unlimited || !max ? 0 : Math.min(100, (used / max) * 100);
+    return { unlimited, pct, over: !unlimited && !!max && used >= max };
+  };
+  const users = usageRow(subscription.usedUsers ?? 0, subscription.maxUsers);
+  const entities = usageRow(subscription.usedEntities ?? 0, subscription.maxEntities);
+  const planName = subscription.tier?.name ?? subscription.tierName;
 
   return (
     <Card className="border-2 border-blue-200 bg-blue-50 p-6">
       <div className="space-y-4">
         <div className="flex items-start justify-between">
           <div>
-            <h3 className="text-lg font-semibold text-gray-900">{subscription.tierName}</h3>
+            <h3 className="text-lg font-semibold text-gray-900">{planName}</h3>
             <p className="text-sm text-gray-600 mt-1">Current Subscription</p>
           </div>
           <Badge
@@ -75,18 +82,25 @@ export function CurrentSubscriptionCard() {
         {/* Usage Stats */}
         <div className="bg-white p-3 rounded-lg space-y-2">
           <p className="text-xs font-medium text-gray-600">Usage</p>
-          <div className="space-y-1 text-sm">
-            <div className="flex items-center justify-between">
-              <span className="text-gray-600">Users: {subscription.usedUsers} / {unlimitedUsers ? 'Unlimited' : subscription.maxUsers}</span>
-              <span className="text-xs font-medium text-blue-600">{usagePercentage}%</span>
+          {[
+            { label: 'Users', used: subscription.usedUsers ?? 0, max: subscription.maxUsers, row: users },
+            { label: 'Entities', used: subscription.usedEntities ?? 0, max: subscription.maxEntities, row: entities },
+          ].map(({ label, used, max, row }) => (
+            <div key={label} className="space-y-1 text-sm">
+              <div className="flex items-center justify-between">
+                <span className="text-gray-600">{label}: {used} / {row.unlimited ? 'Unlimited' : max}</span>
+                {!row.unlimited && (
+                  <span className={`text-xs font-medium ${row.over ? 'text-red-600' : 'text-blue-600'}`}>{row.pct.toFixed(1)}%</span>
+                )}
+              </div>
+              <div className="w-full bg-gray-200 rounded-full h-1.5 overflow-hidden">
+                <div
+                  className={`${row.over ? 'bg-red-600' : 'bg-blue-600'} h-1.5 rounded-full`}
+                  style={{ width: `${row.pct}%` }}
+                />
+              </div>
             </div>
-            <div className="w-full bg-gray-200 rounded-full h-1.5">
-              <div
-                className="bg-blue-600 h-1.5 rounded-full"
-                style={{ width: `${subscription?.usage?.usersPercentage * 100}%` }}
-              />
-            </div>
-          </div>
+          ))}
         </div>
 
         {/* Allowed Modules */}
