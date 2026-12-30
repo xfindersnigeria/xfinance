@@ -41,6 +41,26 @@ const getImpersonationHeaders = (): Record<string, string> => {
  * @returns The data from the successful API response.
  * @throws An error with the message from the API if the request fails.
  */
+/**
+ * What the user sees in a toast. Messages our API wrote on purpose (4xx) pass
+ * through; server faults and technical text (database/stack wording) become
+ * plain language, with the raw text kept in the console for debugging.
+ */
+export function humanizeApiError(status: number, message?: string): string {
+  const technical =
+    /prisma|invocation|constraint|foreign key|unique|ECONN|ETIMEDOUT|timeout|undefined|\bnull\b|cannot read|is not a function|\.ts:\d|internal server error|<html|unexpected token|syntax ?error/i;
+  if (message && !(status >= 500) && !technical.test(message)) return message;
+  if (message) console.error(`API error ${status}:`, message);
+  if (status === 401) return 'Your session has expired. Please sign in again.';
+  if (status === 403) return "You don't have permission to do that.";
+  if (status === 404) return 'We could not find what you were looking for.';
+  if (status === 409) return message && !technical.test(message) ? message : 'That conflicts with existing data. Please check and try again.';
+  if (status === 413) return 'The file is too large. Please choose a smaller one.';
+  if (status === 429) return 'Too many attempts. Please wait a moment and try again.';
+  if (status >= 500) return 'Something went wrong on our side. Please try again, and contact support if it keeps happening.';
+  return 'We could not complete that. Please check your entries and try again.';
+}
+
 export const apiClient = async <T>(
   endpoint: string,
   options: RequestInit = {}
@@ -93,7 +113,7 @@ export const apiClient = async <T>(
     const errorMessage = Array.isArray(errorResponse.error.message)
       ? errorResponse.error.message.join(', ')
       : errorResponse.error.message || (errorResponse.error as unknown as string);
-    throw new Error(errorMessage || 'An unknown API error occurred.');
+    throw new Error(humanizeApiError(response.status, errorMessage));
   }
 
   // Handle the standardized success response

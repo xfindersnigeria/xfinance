@@ -19,7 +19,7 @@ d('entity removal (integration)', () => {
     prisma = new PrismaService();
     await prisma.$connect();
     const noop: any = new Proxy({}, { get: () => async () => undefined });
-    svc = new EntityService(prisma, noop, noop, noop, noop, noop, noop, noop);
+    svc = new EntityService(prisma, noop, noop, noop, noop, noop, noop);
     groupId = (await prisma.group.create({ data: { name: `E ${sfx}`, legalName: 'E', logo: {}, taxId: '1', industry: 'x', address: 'a', city: 'c', province: 'p', postalCode: '1', country: 'NG', email: `e${sfx}@t.co`, phone: '1', subdomain: `e${sfx}` } })).id;
   });
 
