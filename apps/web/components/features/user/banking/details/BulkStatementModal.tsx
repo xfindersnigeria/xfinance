@@ -219,8 +219,22 @@ export default function BulkStatementModal({ open, onOpenChange, accountId, acco
   const allocatedOf = (l: Line) => round2((l.pay?.allocations ?? []).reduce((s, a) => s + a.amount, 0));
   const restOf = (l: Line) => (l.pay ? round2(l.amount - allocatedOf(l)) : 0);
 
+  /** What the bank itself says: money left (debit column) or arrived (credit column). Never changeable. */
+  const bankDirection = (l: Line): "in" | "out" | null =>
+    l.debit > 0 && !(l.credit > 0) ? "out" : l.credit > 0 && !(l.debit > 0) ? "in" : null;
+  const typeDirection = (t: RowType): "in" | "out" => (t === "in" || t === "contribution" || t === "invoice" ? "in" : "out");
+  /** A type may only be chosen when it agrees with the bank's direction (a debit can never become an owner contribution) */
+  const typeAllowed = (l: Line, t: RowType) => {
+    const bank = bankDirection(l);
+    return !bank || typeDirection(t) === bank;
+  };
+
   function changeType(l: Line, t: RowType) {
     if (t === typeOf(l)) return;
+    if (!typeAllowed(l, t)) {
+      toast.error("That type goes the other way from the bank statement for this row");
+      return;
+    }
     const dir: "in" | "out" = t === "in" || t === "contribution" || t === "invoice" ? "in" : "out";
     const owner = t === "contribution" || t === "drawing";
     const pay = t === "invoice" || t === "bill" ? { kind: t, allocations: [] as Allocation[] } : undefined;
@@ -242,7 +256,9 @@ export default function BulkStatementModal({ open, onOpenChange, accountId, acco
   const needAccount = [...expenses, ...owners].filter((l) => !l.accountId).length + leftoverNeedsAccount.length;
   const toReview = chosen.filter((l) => !l.accountId && l.suggestion?.accountId).length;
   const sum = (ls: Line[]) => ls.reduce((s, l) => s + l.amount, 0);
-  const canImport = chosen.length > 0 && needAccount === 0 && unmatched === 0 && !chosen.some((l) => l.error);
+  // A row whose direction disagrees with the bank (e.g. a draft saved before this check) must be fixed first
+  const wrongWay = chosen.filter((l) => bankDirection(l) && l.direction !== bankDirection(l));
+  const canImport = chosen.length > 0 && needAccount === 0 && unmatched === 0 && wrongWay.length === 0 && !chosen.some((l) => l.error);
   const left = lines.filter((l) => !l.include).length;
 
   const reservedFor = (key: string): Record<string, number> => {
@@ -590,12 +606,12 @@ export default function BulkStatementModal({ open, onOpenChange, accountId, acco
                           <Select value={typeOf(l)} onValueChange={(v) => changeType(l, v as RowType)}>
                             <SelectTrigger className="w-44"><SelectValue placeholder="Choose" /></SelectTrigger>
                             <SelectContent>
-                              <SelectItem value="in">Income</SelectItem>
-                              <SelectItem value="out">Expense</SelectItem>
-                              <SelectItem value="invoice">Invoice payment (money in)</SelectItem>
-                              <SelectItem value="bill">Bill payment (money out)</SelectItem>
-                              <SelectItem value="contribution">Owner contribution</SelectItem>
-                              <SelectItem value="drawing">Owner drawing</SelectItem>
+                              {typeAllowed(l, "in") && <SelectItem value="in">Income</SelectItem>}
+                              {typeAllowed(l, "out") && <SelectItem value="out">Expense</SelectItem>}
+                              {typeAllowed(l, "invoice") && <SelectItem value="invoice">Invoice payment (money in)</SelectItem>}
+                              {typeAllowed(l, "bill") && <SelectItem value="bill">Bill payment (money out)</SelectItem>}
+                              {typeAllowed(l, "contribution") && <SelectItem value="contribution">Owner contribution</SelectItem>}
+                              {typeAllowed(l, "drawing") && <SelectItem value="drawing">Owner drawing</SelectItem>}
                             </SelectContent>
                           </Select>
                         </td>
@@ -663,6 +679,7 @@ export default function BulkStatementModal({ open, onOpenChange, accountId, acco
                 {owners.length > 0 ? ` · ${owners.length} owner (${fmtAmount(sum(owners), sym)})` : ""}
                 {left > 0 ? ` · ${left} left out` : ""}
                 {needAccount > 0 ? ` · ${needAccount} expense or owner row(s) need an account` : ""}
+                {wrongWay.length > 0 ? ` · ${wrongWay.length} row(s) go the other way from the bank statement - change their type` : ""}
                 {toReview > 0 ? ` · ${toReview} suggestion(s) to review` : ""}
               </p>
               <div className="flex gap-2">
