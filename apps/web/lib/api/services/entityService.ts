@@ -162,6 +162,11 @@ export const updateEntity = (formData: EntityFormData & { id: string }): Promise
  * @param id - Entity ID
  * @returns Promise resolving when deletion completes
  */
+/** Bring a deleted entity back (it counts against the plan again). */
+export const restoreEntity = (id: string): Promise<Entity> => {
+  return apiClient<Entity>(`entities/${id}/restore`, { method: 'POST' });
+};
+
 export const deleteEntity = (id: string): Promise<void> => {
   return apiClient<void>(`entities/${id}`, {
     method: 'DELETE',
@@ -180,8 +185,10 @@ export const getEntities = (params?: {
   search?: string;
   page?: number;
   limit?: number;
+  deleted?: boolean;
 }): Promise<{ entities: Entity[]; totalCount: number }> => {
   const queryParams = new URLSearchParams();
+  if (params?.deleted) queryParams.append('deleted', 'true');
   if (params?.search) queryParams.append('search', params.search);
   if (params?.page) queryParams.append('page', params.page.toString());
   if (params?.limit) queryParams.append('limit', params.limit.toString());

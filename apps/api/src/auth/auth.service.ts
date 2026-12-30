@@ -308,19 +308,17 @@ export class AuthService {
       if (userWithDetails.systemRole === 'superadmin') {
         // SUPERADMIN: can see all entities in the context group (or impersonated group)
         availableEntities = await this.prisma.entity.findMany({
-          where: { groupId: effectiveGroupId },
+          where: { groupId: effectiveGroupId, deletedAt: null },
           select: { id: true, name: true },
         });
-        console.log(availableEntities)
       } else if (userWithDetails.role?.scope === 'USER') {
         // USER scope: can only see their assigned entity
         if (userWithDetails.entityId) {
-          availableEntities = [
-            await this.prisma.entity.findUnique({
-              where: { id: userWithDetails.entityId },
-              select: { id: true, name: true },
-            }),
-          ];
+          const own = await this.prisma.entity.findFirst({
+            where: { id: userWithDetails.entityId, deletedAt: null },
+            select: { id: true, name: true },
+          });
+          availableEntities = own ? [own] : [];
         } else {
           availableEntities = [];
         }
@@ -330,13 +328,13 @@ export class AuthService {
         if (adminEntities.length === 0) {
           // Empty adminEntities = full access to all entities in group
           availableEntities = await this.prisma.entity.findMany({
-            where: { groupId: effectiveGroupId },
+            where: { groupId: effectiveGroupId, deletedAt: null },
             select: { id: true, name: true },
           });
         } else {
           // Limited to specific entities
           availableEntities = await this.prisma.entity.findMany({
-            where: { id: { in: adminEntities }, groupId: effectiveGroupId },
+            where: { id: { in: adminEntities }, groupId: effectiveGroupId, deletedAt: null },
             select: { id: true, name: true },
           });
         }

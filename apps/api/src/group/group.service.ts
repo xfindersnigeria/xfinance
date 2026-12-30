@@ -208,7 +208,7 @@ export class GroupService {
           _count: {
             select: {
               users: true,
-              entities: true,
+              entities: { where: { deletedAt: null } },
             },
           },
           subscription: {

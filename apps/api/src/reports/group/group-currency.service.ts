@@ -40,7 +40,7 @@ export class GroupCurrencyService {
   async resolve(groupId: string): Promise<GroupReportContext> {
     const [entities, currencies] = await Promise.all([
       this.prisma.entity.findMany({
-        where: { groupId },
+        where: { groupId, deletedAt: null },
         select: { id: true, name: true, currency: true },
         orderBy: { name: 'asc' },
       }),

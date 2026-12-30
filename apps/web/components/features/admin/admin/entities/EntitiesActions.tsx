@@ -9,9 +9,9 @@ import {
   DropdownMenuItem,
   DropdownMenuSeparator,
 } from "@/components/ui/dropdown-menu";
-import { MoreVertical, Edit3, Trash2 } from "lucide-react";
+import { MoreVertical, Edit3, Trash2, RotateCcw } from "lucide-react";
 import { Entity } from "./EntitiesColumn";
-import { useDeleteEntity } from "@/lib/api/hooks/useEntity";
+import { useDeleteEntity, useRestoreEntity } from "@/lib/api/hooks/useEntity";
 import { MODAL } from "@/lib/data/modal-data";
 import { useModal } from "@/components/providers/ModalProvider";
 import { CustomModal } from "@/components/local/custom/modal";
@@ -28,6 +28,7 @@ export default function EntitiesActions({ row }: EntitiesActionsProps) {
   const { isOpen, openModal, closeModal } = useModal();
 
   const deleteEntity = useDeleteEntity();
+  const restoreEntity = useRestoreEntity();
 
   const deleteKey = MODAL.ENTITY_DELETE + "-" + row.id;
   const editKey = MODAL.ENTITY_EDIT + "-" + row.id;
@@ -48,6 +49,20 @@ export default function EntitiesActions({ row }: EntitiesActionsProps) {
     }
     closeModal(deleteKey);
   };
+  if ((row as any).deletedAt) {
+    return (
+      <Button
+        variant="outline"
+        size="sm"
+        disabled={restoreEntity.isPending}
+        onClick={() => restoreEntity.mutate(row.id)}
+      >
+        <RotateCcw className="h-4 w-4 mr-2" />
+        Restore
+      </Button>
+    );
+  }
+
   return (
     <>
       <DropdownMenu open={dropdownOpen} onOpenChange={setDropdownOpen}>
@@ -89,7 +104,7 @@ export default function EntitiesActions({ row }: EntitiesActionsProps) {
         module={MODULES.ENTITY}
       >
         <ConfirmationForm
-          title={`Are you sure you want to delete ${row?.name || row.name}?`}
+          title={`Delete ${row?.name}? It will be hidden from everyone, its data is kept, and you can restore it from the Deleted list.`}
           onResult={handleConfirm}
           loading={deleteEntity.isPending}
         />

@@ -337,7 +337,7 @@ export class AssetPostingService {
     const { year, month } = fromMonthIndex(prevIdx);
 
     const entities = await this.prisma.entity.findMany({
-      where: { autoPostDepreciation: true },
+      where: { autoPostDepreciation: true, deletedAt: null },
       select: { id: true, groupId: true, name: true },
     });
     for (const entity of entities) {

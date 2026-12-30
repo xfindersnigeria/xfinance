@@ -33,4 +33,12 @@ export class GetEntitiesQueryDto {
   @IsOptional()
   @IsString()
   search?: string;
+
+  @ApiPropertyOptional({
+    example: 'true',
+    description: 'Set to "true" to list deleted entities (they can be restored)',
+  })
+  @IsOptional()
+  @IsString()
+  deleted?: string;
 }

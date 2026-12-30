@@ -8,6 +8,7 @@ import {
 } from "@tanstack/react-query";
 import {
   createEntity,
+  restoreEntity,
   updateEntity,
   deleteEntity,
   getEntities,
@@ -87,6 +88,20 @@ export const useUpdateEntity = (
  * This is a destructive operation with cascading deletes.
  * Deletes: accounts, transactions, employees, customers, etc.
  */
+export const useRestoreEntity = () => {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: restoreEntity,
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["entities"] });
+      toast.success("Entity restored");
+    },
+    onError: (error) => {
+      toast.error(error instanceof Error ? error.message : "Failed to restore entity");
+    },
+  });
+};
+
 export const useDeleteEntity = (
   options?: UseMutationOptions<void, Error, string>,
 ) => {
@@ -102,7 +117,7 @@ export const useDeleteEntity = (
 
       closeModal(MODAL.ENTITY_DELETE);
 
-      toast.success("Entity deleted successfully");
+      toast.success("Entity deleted. You can restore it from the Deleted list.");
     },
     onError: (error) => {
       toast.error(
@@ -122,11 +137,12 @@ export const useEntities = (params?: {
   search?: string;
   page?: number;
   limit?: number;
+  deleted?: boolean;
 }) => {
   return useQuery({
     // queryKey: ["entities", "list"],
 
-    queryKey: ["entities", "list", params?.search, params?.page, params?.limit],
+    queryKey: ["entities", "list", params?.search, params?.page, params?.limit, !!params?.deleted],
     queryFn: () => getEntities(params),
     staleTime: 2 * 60 * 1000, // 2 minutes
     refetchOnWindowFocus: true,

@@ -51,6 +51,17 @@ export class EntityService {
       );
     }
 
+    const deletedTwin = await this.prisma.entity.findFirst({
+      where: { groupId: effectiveGroupId, name: createEntityDto.name, deletedAt: { not: null } },
+      select: { id: true },
+    });
+    if (deletedTwin) {
+      throw new HttpException(
+        `An entity named "${createEntityDto.name}" is in the deleted list. Restore it, or use a different name.`,
+        HttpStatus.CONFLICT,
+      );
+    }
+
     try {
       let logo: any = undefined;
 
@@ -177,7 +188,10 @@ export class EntityService {
     const skip = (page - 1) * limit;
     const search = query.search || '';
 
-    const where: any = { groupId: effectiveGroupId };
+    const where: any = {
+      groupId: effectiveGroupId,
+      deletedAt: query.deleted === 'true' ? { not: null } : null,
+    };
     if (search) {
       where.OR = [
         { name: { contains: search, mode: 'insensitive' } },
@@ -282,43 +296,19 @@ export class EntityService {
     return result;
   }
 
-  async remove(id: string, effectiveGroupId: string) {
-    await this.findOne(id, effectiveGroupId); // Reuse findOne to check for existence and permission
-
-    // Deleting an entity cascades into its whole ledger, so refuse when it has
-    // real activity, and name what is in the way for the records the database
-    // protects (those used to surface as a bare "Internal server error").
-    const [txns, journals, invoices, bills, expenses, receipts, received, made, projects, milestones, team, leaves] =
-      await Promise.all([
-        this.prisma.accountTransaction.count({ where: { entityId: id } }),
-        this.prisma.journal.count({ where: { entityId: id } }),
-        this.prisma.invoice.count({ where: { entityId: id } }),
-        this.prisma.bills.count({ where: { entityId: id } }),
-        this.prisma.expenses.count({ where: { entityId: id } }),
-        this.prisma.receipt.count({ where: { entityId: id } }),
-        this.prisma.paymentReceived.count({ where: { entityId: id } }),
-        this.prisma.paymentMade.count({ where: { entityId: id } }),
-        this.prisma.project.count({ where: { entityId: id } }),
-        this.prisma.milestone.count({ where: { entityId: id } }),
-        this.prisma.teamMember.count({ where: { entityId: id } }),
-        this.prisma.leave.count({ where: { entityId: id } }),
-      ]);
-    const inTheWay = Object.entries({
-      'ledger entries': txns, journals, invoices, bills, expenses, receipts,
-      'payments received': received, 'payments made': made, projects, milestones,
-      'team members': team, 'leave records': leaves,
-    }).filter(([, n]) => n > 0).map(([k, n]) => `${n} ${k}`);
-    if (inTheWay.length) {
-      throw new HttpException(
-        `This entity cannot be deleted because it has ${inTheWay.join(', ')}. Deleting it would erase its books.`,
-        HttpStatus.CONFLICT,
-      );
+  /**
+   * Soft delete: the entity and all its books stay in the database, hidden from
+   * every list, and can be restored. It stops counting against the plan.
+   */
+  async remove(id: string, effectiveGroupId: string, deletedById?: string) {
+    const entity = await this.findOne(id, effectiveGroupId);
+    if (entity.deletedAt) {
+      throw new HttpException('This entity is already deleted.', HttpStatus.CONFLICT);
     }
 
-    // Settings has no cascade, so it goes in the same transaction
-    const result = await this.prisma.$transaction(async (tx) => {
-      await tx.settings.deleteMany({ where: { entityId: id } });
-      return tx.entity.delete({ where: { id } });
+    const result = await this.prisma.entity.update({
+      where: { id },
+      data: { deletedAt: new Date(), deletedById: deletedById ?? null },
     });
 
     await this.subscriptionService.decrementEntityCount(effectiveGroupId);
@@ -346,6 +336,45 @@ export class EntityService {
       `📢 Pubsub event published: whoami-invalidate:${effectiveGroupId} (reason: entity-deleted, entityId: ${id})`,
     );
 
+    return result;
+  }
+
+  /** Bring a deleted entity back. It counts against the plan again, so the limit applies. */
+  async restore(id: string, effectiveGroupId: string) {
+    const entity = await this.findOne(id, effectiveGroupId);
+    if (!entity.deletedAt) {
+      throw new HttpException('This entity is not deleted.', HttpStatus.CONFLICT);
+    }
+
+    const limit = await this.subscriptionService.checkEntityLimit(effectiveGroupId, 1);
+    if (!limit.allowed) {
+      throw new ForbiddenException(
+        `${limit.message} Upgrade your plan, or delete another entity, to restore this one.`,
+      );
+    }
+
+    const result = await this.prisma.entity
+      .update({ where: { id }, data: { deletedAt: null, deletedById: null } })
+      .catch((e) => {
+        if (e?.code === 'P2002') {
+          throw new HttpException(
+            `Another entity is already using this name or email. Rename it first, then restore.`,
+            HttpStatus.CONFLICT,
+          );
+        }
+        throw e;
+      });
+
+    await this.subscriptionService.incrementEntityCount(effectiveGroupId);
+    await this.cacheService.deleteWhoamiCacheForGroup(effectiveGroupId);
+    await this.cacheService.deletePattern(`entities:${effectiveGroupId}:*`);
+    await this.pubsubService.publish(`whoami-invalidate:${effectiveGroupId}`, {
+      type: 'whoami-invalidate',
+      groupId: effectiveGroupId,
+      reason: 'entity-restored',
+      entityId: id,
+      timestamp: new Date(),
+    });
     return result;
   }
 }

@@ -12,6 +12,7 @@ import { entitiesColumns, Entity } from "./EntitiesColumn";
 import { EntityForm } from "./EntityForm";
 import EntitiesActions from "./EntitiesActions";
 import { useState } from "react";
+import { Button } from "@/components/ui/button";
 import { MODAL } from "@/lib/data/modal-data";
 import ConfirmationForm from "@/components/local/shared/ConfirmationForm";
 
@@ -21,6 +22,7 @@ export default function Entities() {
   const [currentPage, setCurrentPage] = useState(1);
   const [rowsPerPage, setRowsPerPage] = useState(10);
   const [debouncedSearchTerm] = useDebounce(searchTerm, 300);
+  const [showDeleted, setShowDeleted] = useState(false);
 
   // const [selectedEntity, setSelectedEntity] = useState<Entity | null>(null);
   // const [selectedEntityToDelete, setSelectedEntityToDelete] =
@@ -43,6 +45,7 @@ export default function Entities() {
     search: debouncedSearchTerm,
     page: currentPage,
     limit: rowsPerPage,
+    deleted: showDeleted,
   });
 
   const entities = data.entities || [];
@@ -69,13 +72,30 @@ export default function Entities() {
     <div className="space-y-4">
       <EntitiesHeader  />
 
+      <div className="flex gap-2">
+        <Button
+          size="sm"
+          variant={showDeleted ? "outline" : "default"}
+          onClick={() => { setShowDeleted(false); setCurrentPage(1); }}
+        >
+          Active
+        </Button>
+        <Button
+          size="sm"
+          variant={showDeleted ? "default" : "outline"}
+          onClick={() => { setShowDeleted(true); setCurrentPage(1); }}
+        >
+          Deleted
+        </Button>
+      </div>
+
       <CustomTable
         pagination={toPagination(data, currentPage, setCurrentPage, rowsPerPage)}
         columns={entitiesColumns}
         data={entities}
         pageSize={rowsPerPage}
         searchPlaceholder="Search entities..."
-        tableTitle="All Entities"
+        tableTitle={showDeleted ? "Deleted Entities" : "All Entities"}
         onSearchChange={(v: any) => { setSearchTerm(v); setCurrentPage(1); }}
         display={{
           searchComponent: true,

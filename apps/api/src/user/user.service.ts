@@ -533,7 +533,7 @@ export class UserService {
 
     // Fetch all entity IDs for the group (for admin entity count logic)
     const allEntityIds = await this.prisma.entity.findMany({
-      where: { groupId },
+      where: { groupId, deletedAt: null },
       select: { id: true },
     });
     const allEntityIdList = allEntityIds.map((e) => e.id);

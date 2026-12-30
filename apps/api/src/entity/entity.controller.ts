@@ -127,6 +127,19 @@ export class EntityController {
     if (!effectiveGroupId) {
       throw new ForbiddenException('No effective group ID found.');
     }
-    return this.entityService.remove(id, effectiveGroupId);
+    return this.entityService.remove(id, effectiveGroupId, (req as any).user?.id);
+  }
+
+  @Post(':id/restore')
+  @UseGuards(RolesGuard)
+  @Roles(systemRole.admin, systemRole.superadmin)
+  @ApiOperation({ summary: 'Restore a deleted entity' })
+  @ApiResponse({ status: 201, description: 'Entity restored' })
+  restore(@Param('id') id: string, @Req() req: Request) {
+    const effectiveGroupId = getEffectiveGroupId(req);
+    if (!effectiveGroupId) {
+      throw new ForbiddenException('No effective group ID found.');
+    }
+    return this.entityService.restore(id, effectiveGroupId);
   }
 }

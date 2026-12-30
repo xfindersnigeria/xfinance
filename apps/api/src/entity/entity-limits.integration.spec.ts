@@ -51,7 +51,7 @@ d('plan limits (integration)', () => {
     const e = await prisma.entity.findFirst({ where: { groupId } });
     await entities.remove(e.id, groupId);
     await entities.create(dto('c'), groupId);
-    expect(await prisma.entity.count({ where: { groupId } })).toBe(1);
+    expect(await prisma.entity.count({ where: { groupId, deletedAt: null } })).toBe(1);
   });
 
   it('the user limit refuses once the plan is full', async () => {

@@ -19,7 +19,8 @@ d('entity removal (integration)', () => {
     prisma = new PrismaService();
     await prisma.$connect();
     const noop: any = new Proxy({}, { get: () => async () => undefined });
-    svc = new EntityService(prisma, noop, noop, noop, noop, noop, noop);
+    const subsStub: any = { decrementEntityCount: async () => undefined, incrementEntityCount: async () => undefined, checkEntityLimit: async () => ({ allowed: true }) };
+    svc = new EntityService(prisma, noop, noop, noop, noop, noop, subsStub);
     groupId = (await prisma.group.create({ data: { name: `E ${sfx}`, legalName: 'E', logo: {}, taxId: '1', industry: 'x', address: 'a', city: 'c', province: 'p', postalCode: '1', country: 'NG', email: `e${sfx}@t.co`, phone: '1', subdomain: `e${sfx}` } })).id;
   });
 
@@ -38,17 +39,51 @@ d('entity removal (integration)', () => {
     return e;
   };
 
-  it('deletes an empty entity together with its settings row (used to be a 500)', async () => {
-    const e = await mk('empty');
-    await svc.remove(e.id, groupId);
-    expect(await prisma.entity.findUnique({ where: { id: e.id } })).toBeNull();
-    expect(await prisma.settings.count({ where: { entityId: e.id } })).toBe(0);
-  });
-
-  it('refuses, naming why, when the entity has recorded activity', async () => {
+  it('soft delete hides the entity but keeps all its data, and restore brings it back', async () => {
     const e = await mk('busy');
     await prisma.journal.create({ data: { description: 'x', date: new Date(), lines: [], reference: `j${sfx}`, entityId: e.id, groupId } });
-    await expect(svc.remove(e.id, groupId)).rejects.toThrow(/1 journals/);
-    expect(await prisma.entity.findUnique({ where: { id: e.id } })).not.toBeNull();
+    await svc.remove(e.id, groupId, 'someone');
+
+    const row = await prisma.entity.findUnique({ where: { id: e.id } });
+    expect(row.deletedAt).not.toBeNull();
+    expect(row.deletedById).toBe('someone');
+    expect(await prisma.journal.count({ where: { entityId: e.id } })).toBe(1); // books untouched
+
+    const active = await svc.findAll({ page: 1, limit: 50 }, groupId);
+    expect(active.entities.map((x: any) => x.id)).not.toContain(e.id);
+    const deleted = await svc.findAll({ page: 1, limit: 50, deleted: 'true' }, groupId);
+    expect(deleted.entities.map((x: any) => x.id)).toContain(e.id);
+
+    await expect(svc.remove(e.id, groupId)).rejects.toThrow(/already deleted/);
+    await svc.restore(e.id, groupId);
+    expect((await prisma.entity.findUnique({ where: { id: e.id } })).deletedAt).toBeNull();
+    await expect(svc.restore(e.id, groupId)).rejects.toThrow(/not deleted/);
+  });
+
+  it('a deleted entity frees its plan slot, and restoring it is refused when the plan is full again', async () => {
+    const { SubscriptionService } = await import('@/subscription/subscription.service');
+    const noop: any = new Proxy({}, { get: () => async () => undefined });
+    const subs = new SubscriptionService(prisma, noop, noop, noop, noop);
+    const { EntityService } = await import('./entity.service');
+    const real = new EntityService(prisma, noop, noop, noop, noop, noop, subs);
+    const tier = await prisma.subscriptionTier.create({ data: { name: `T ${sfx}`, monthlyPrice: 1, yearlyPrice: 1, maxUsers: 2, maxEntities: 1 } });
+    const g2 = (await prisma.group.create({ data: { name: `S ${sfx}`, legalName: 'S', logo: {}, taxId: '1', industry: 'x', address: 'a', city: 'c', province: 'p', postalCode: '1', country: 'NG', email: `s${sfx}@t.co`, phone: '1', subdomain: `s${sfx}` } })).id;
+    await prisma.subscription.create({ data: { groupId: g2, subscriptionTierId: tier.id, tierName: tier.name, maxUsers: 2, maxEntities: 1 } });
+    try {
+      const a = await real.create({ name: `a ${sfx}`, email: `sa${sfx}@t.co` } as any, g2);
+      await real.remove(a.id, g2);
+      const b = await real.create({ name: `b ${sfx}`, email: `sb${sfx}@t.co` } as any, g2); // slot is free again
+      await expect(real.restore(a.id, g2)).rejects.toThrow(/Entity limit/);
+      await real.remove(b.id, g2);
+      // a deleted name cannot be silently reused
+      await expect(real.create({ name: `a ${sfx}`, email: `sc${sfx}@t.co` } as any, g2)).rejects.toThrow(/deleted list/);
+      await real.restore(a.id, g2);
+    } finally {
+      await prisma.settings.deleteMany({ where: { groupId: g2 } });
+      await prisma.entity.deleteMany({ where: { groupId: g2 } });
+      await prisma.subscription.deleteMany({ where: { groupId: g2 } });
+      await prisma.group.delete({ where: { id: g2 } });
+      await prisma.subscriptionTier.delete({ where: { id: tier.id } });
+    }
   });
 });

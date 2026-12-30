@@ -810,7 +810,7 @@ export class AnalyticsService {
   async getGroupKPIs(groupId: string, filter: string = DateFilterEnum.THIS_MONTH): Promise<GroupKPIDto> {
     try {
       const entities = await this.prisma.entity.findMany({
-        where: { groupId },
+        where: { groupId, deletedAt: null },
         select: { id: true },
       });
       const entityIds = entities.map((e) => e.id);
@@ -889,7 +889,7 @@ export class AnalyticsService {
     filter: string = DateFilterEnum.THIS_MONTH,
   ): Promise<MonthlyDataPointWithProfitDto[]> {
     try {
-      const entities = await this.prisma.entity.findMany({ where: { groupId }, select: { id: true } });
+      const entities = await this.prisma.entity.findMany({ where: { groupId, deletedAt: null }, select: { id: true } });
       const entityIds = entities.map((e) => e.id);
       if (entityIds.length === 0) return [];
 
@@ -939,7 +939,7 @@ export class AnalyticsService {
     filter: string = DateFilterEnum.THIS_MONTH,
   ): Promise<EntityPerformanceDto[]> {
     try {
-      const entities = await this.prisma.entity.findMany({ where: { groupId }, select: { id: true, name: true } });
+      const entities = await this.prisma.entity.findMany({ where: { groupId, deletedAt: null }, select: { id: true, name: true } });
       if (entities.length === 0) return [];
 
       const dateRange = DateFilterHelper.getDateRange(filter);

@@ -93,6 +93,9 @@ model Entity {
   yearEnd              String?
   createdAt            DateTime               @default(now())
   updatedAt            DateTime               @default(now()) @updatedAt
+  // Soft delete: a deleted entity is hidden everywhere but keeps all its data and can be restored
+  deletedAt            DateTime?
+  deletedById          String?
   account              Account[]
   asset                Asset[]
   assetCategories      AssetCategory[]
@@ -154,6 +157,7 @@ model Entity {
 
   @@index([name, taxId, email])
   @@index([groupId])
+  @@index([groupId, deletedAt])
   @@unique([groupId, name])
 }
 
