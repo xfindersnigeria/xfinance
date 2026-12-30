@@ -41,7 +41,7 @@ async function updateModuleSortOrders() {
       // Accounts
       { key: 'chartOfAccounts', name: 'Chart of Accounts', menu: 'Accounts', scope: 'user', menuSortOrder: 6, moduleSortOrder: 0 },
       { key: 'openingBalance', name: 'Opening Balance', menu: 'Accounts', scope: 'user', menuSortOrder: 6, moduleSortOrder: 1 },
-      { key: 'manualJournal', name: 'Manual Journal', menu: 'Accounts', scope: 'user', menuSortOrder: 6, moduleSortOrder: 2 },
+      { key: 'manualJournal', name: 'Journal', menu: 'Accounts', scope: 'user', menuSortOrder: 6, moduleSortOrder: 2 },
       { key: 'budget', name: 'Budget', menu: 'Accounts', scope: 'user', menuSortOrder: 6, moduleSortOrder: 3 },
       // Banking
       { key: 'banking', name: 'Banking', menu: 'Banking', scope: 'user', menuSortOrder: 7, moduleSortOrder: 0 },

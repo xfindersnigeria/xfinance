@@ -11,26 +11,43 @@ import ManualJournalHeader from "./ManualJournalHeader";
 import ManualJournalForm from "./ManualJournalForm";
 import JournalDetail from "./JournalDetail";
 import { CustomTable } from "@/components/local/custom/custom-table";
-import { getManualJournalColumns } from "./ManualJournalColumn";
+import { getManualJournalColumns, journalAmount } from "./ManualJournalColumn";
 import { useDebounce } from "use-debounce";
+import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
+import { fmtAmount, useEntityCurrencySymbol } from "@/lib/api/hooks/useCurrencyFormat";
 
 export default function ManualJournal() {
   const [searchTerm, setSearchTerm] = React.useState("");
   const [debouncedSearchTerm] = useDebounce(searchTerm, 300);
   const [selectedJournalId, setSelectedJournalId] = React.useState<string | null>(null);
+  const [tab, setTab] = React.useState<"manual" | "entries">("manual");
+  const sym = useEntityCurrencySymbol();
 
-  const { data: journalResponse, isLoading: loading } = useJournals({
-    search: debouncedSearchTerm,
-  });
+  // The whole list is loaded and searched here, so a search can match what the entry says (its
+  // description), its number, its status or its amount
+  const { data: journalResponse, isLoading: loading } = useJournals();
 
-  const { data: accountsResponse } = useAccounts({
-    search: debouncedSearchTerm,
-  });
+  // Every account is offered in the journal form; the search box above only filters the entries
+  const { data: accountsResponse } = useAccounts({ limit: 1000 });
 
   const postJournal = usePostJournal();
   const { openModal, closeModal, isOpen } = useModal();
 
-  const journalData = (journalResponse as any) || [];
+  const allJournals: any[] = (journalResponse as any) || [];
+  const journalData = React.useMemo(() => {
+    const q = debouncedSearchTerm.trim().toLowerCase();
+    if (!q) return allJournals;
+    const digits = q.replace(/[,\s₦$€£]/g, "");
+    return allJournals.filter((j) => {
+      const amount = journalAmount(j);
+      return (
+        String(j.description ?? "").toLowerCase().includes(q) ||
+        String(j.reference ?? "").toLowerCase().includes(q) ||
+        String(j.status === "Active" ? "posted" : j.status ?? "").toLowerCase().includes(q) ||
+        (digits !== "" && /^[\d.]+$/.test(digits) && (String(amount).includes(digits) || amount.toFixed(2).includes(digits)))
+      );
+    });
+  }, [allJournals, debouncedSearchTerm]);
   const accountsData = (accountsResponse as any)?.data || [];
 
   const handleSearchChange = (value: string) => {
@@ -54,25 +71,36 @@ export default function ManualJournal() {
   };
 
   const [viewJournalId, setViewJournalId] = React.useState<string | null>(null);
-  const manualJournalColumns = getManualJournalColumns(handlePostClick, setViewJournalId);
+  const manualJournalColumns = getManualJournalColumns(handlePostClick, setViewJournalId, (n) => fmtAmount(n, sym));
   const selectedJournal = journalData.find((j: any) => j.id === selectedJournalId);
 
   return (
     <div className="space-y-4">
       <ManualJournalHeader loading={loading} />
 
-      <ManualJournalForm accounts={accountsData} />
+      <Tabs value={tab} onValueChange={(v) => setTab(v as "manual" | "entries")}>
+        <TabsList>
+          <TabsTrigger value="manual">Manual Journal</TabsTrigger>
+          <TabsTrigger value="entries">Journal Entries</TabsTrigger>
+        </TabsList>
 
-      <CustomTable
-        searchPlaceholder="Search journal entries..."
-        tableTitle="Journal Entries"
-        columns={manualJournalColumns}
-        data={journalData as any}
-        pageSize={10}
-        loading={loading}
-        onSearchChange={handleSearchChange}
-        display={{ searchComponent: true }}
-      />
+        <TabsContent value="manual">
+          <ManualJournalForm accounts={accountsData} onSuccess={() => setTab("entries")} />
+        </TabsContent>
+
+        <TabsContent value="entries">
+          <CustomTable
+            searchPlaceholder="Search by description, entry number, amount or status..."
+            tableTitle="Journal Entries"
+            columns={manualJournalColumns}
+            data={journalData as any}
+            pageSize={10}
+            loading={loading}
+            onSearchChange={handleSearchChange}
+            display={{ searchComponent: true }}
+          />
+        </TabsContent>
+      </Tabs>
 
       <JournalDetail journalId={viewJournalId} onClose={() => setViewJournalId(null)} />
 

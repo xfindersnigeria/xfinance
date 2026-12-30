@@ -8,30 +8,32 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { useAccounts, useCorrectOwnerEntry } from "@/lib/api/hooks/useAccounts";
 import { useBankAccounts } from "@/lib/api/hooks/useBanking";
 
-type Kind = "contribution" | "drawing" | "transfer";
+type Kind = "contribution" | "drawing" | "transfer" | "expense" | "income";
 
 /**
- * Fix a posted owner contribution / drawing that was entered the wrong way round or against the
- * wrong account. The original is reversed and the right entry posted on the same date in one step,
+ * Fix a posted owner contribution / drawing, expense or income entry that was entered the wrong way
+ * round, as the wrong type, or against the wrong account. The original is reversed and the right entry posted on the same date in one step,
  * so nothing is deleted and the ledger is never left half-corrected.
  */
 export default function CorrectOwnerEntry({ journal, onDone }: { journal: any; onDone: () => void }) {
   const [open, setOpen] = useState(false);
-  // OWC = the bank was debited (money in), OWD = the bank was credited (money out)
-  const [direction, setDirection] = useState<"in" | "out">(journal.reference?.startsWith("OWC") ? "in" : "out");
+  // OWC / RCT = the bank was debited (money in); OWD / EXP = the bank was credited (money out)
+  const [direction, setDirection] = useState<"in" | "out">(/^(OWC|RCT)/.test(journal.reference ?? "") ? "in" : "out");
   const [kind, setKind] = useState<Kind | "">("");
   const [accountId, setAccountId] = useState("");
   const [reason, setReason] = useState("");
   const correct = useCorrectOwnerEntry();
 
-  const { data: equityData } = useAccounts({ type: "Equity" });
+  const { data: equityData } = useAccounts({ type: "Equity", limit: 500 });
+  const { data: expenseData } = useAccounts({ type: "Expenses", limit: 500 });
+  const { data: revenueData } = useAccounts({ type: "Revenue", limit: 500 });
   const { data: bankData } = useBankAccounts({ limit: 100 });
-  const equityOptions = useMemo(
-    () => ((equityData?.data as any[]) || []).map((a) => ({ value: a.id as string, label: `${a.code ? `${a.code} · ` : ""}${a.name}` })),
-    [equityData],
-  );
+  const toOptions = (d: any) => ((d?.data as any[]) || []).map((a) => ({ value: a.id as string, label: `${a.code ? `${a.code} · ` : ""}${a.name}` }));
+  const equityOptions = useMemo(() => toOptions(equityData), [equityData]);
+  const expenseOptions = useMemo(() => toOptions(expenseData), [expenseData]);
+  const revenueOptions = useMemo(() => toOptions(revenueData), [revenueData]);
   // The bank leg of this entry is not a valid "other bank"
-  const bankLegId = (journal.lines ?? []).find((l: any) => (journal.reference?.startsWith("OWC") ? l.debit > 0 : l.credit > 0))?.accountId;
+  const bankLegId = (journal.lines ?? []).find((l: any) => (/^(OWC|RCT)/.test(journal.reference ?? "") ? l.debit > 0 : l.credit > 0))?.accountId;
   const bankOptions = useMemo(
     () =>
       (((bankData as any)?.data as any[]) || [])
@@ -42,8 +44,20 @@ export default function CorrectOwnerEntry({ journal, onDone }: { journal: any; o
 
   const kinds: { value: Kind; label: string }[] =
     direction === "in"
-      ? [{ value: "contribution", label: "Owner contribution" }, { value: "transfer", label: "Bank transfer" }]
-      : [{ value: "drawing", label: "Owner drawing" }, { value: "transfer", label: "Bank transfer" }];
+      ? [
+          { value: "income", label: "Income" },
+          { value: "contribution", label: "Owner contribution" },
+          { value: "transfer", label: "Bank transfer" },
+        ]
+      : [
+          { value: "expense", label: "Expense" },
+          { value: "drawing", label: "Owner drawing" },
+          { value: "transfer", label: "Bank transfer" },
+        ];
+  const optionsFor = (k: Kind) =>
+    k === "transfer" ? bankOptions : k === "expense" ? expenseOptions : k === "income" ? revenueOptions : equityOptions;
+  const accountLabel = (k: Kind) =>
+    k === "transfer" ? "Other bank account" : k === "expense" ? "Expense account" : k === "income" ? "Income account" : "Equity account";
 
   if (!open) {
     return (
@@ -101,11 +115,11 @@ export default function CorrectOwnerEntry({ journal, onDone }: { journal: any; o
       </div>
       {kind && (
         <div className="space-y-1">
-          <label className="text-sm font-medium text-gray-900">{kind === "transfer" ? "Other bank account" : "Equity account"}</label>
+          <label className="text-sm font-medium text-gray-900">{accountLabel(kind)}</label>
           <Select value={accountId} onValueChange={setAccountId}>
             <SelectTrigger><SelectValue placeholder="Choose" /></SelectTrigger>
             <SelectContent>
-              {(kind === "transfer" ? bankOptions : equityOptions).map((o) => (
+              {optionsFor(kind).map((o) => (
                 <SelectItem key={o.value} value={o.value}>{o.label}</SelectItem>
               ))}
             </SelectContent>

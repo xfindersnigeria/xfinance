@@ -3,9 +3,14 @@ import { Column } from "@/components/local/custom/custom-table";
 import { Check, Eye } from "lucide-react";
 import { Button } from "@/components/ui/button";
 
+/** What the entry moves: the total of its debit side (equal to its credit side) */
+export const journalAmount = (row: any): number =>
+  Math.round(((row?.lines as any[]) ?? []).reduce((s, l) => s + (Number(l?.debit) || 0), 0) * 100) / 100;
+
 export const getManualJournalColumns = (
   onPostClick?: (journalId: string) => void,
   onViewClick?: (journalId: string) => void,
+  formatAmount: (n: number) => string = (n) => String(n),
 ): Column<any>[] => [
   {
     key: "reference",
@@ -49,6 +54,13 @@ export const getManualJournalColumns = (
     render: (value) => (
       <span className="text-gray-700 line-clamp-2">{value || "-"}</span>
     ),
+  },
+  {
+    key: "lines",
+    title: "Amount",
+    className: "text-xs text-right whitespace-nowrap font-medium",
+    searchable: false,
+    render: (_, row) => <span className="text-gray-900">{formatAmount(journalAmount(row))}</span>,
   },
   {
     key: "status",

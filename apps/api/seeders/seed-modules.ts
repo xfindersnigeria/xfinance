@@ -185,7 +185,7 @@ async function seedModules() {
       },
       {
         key: 'manualJournal',
-        name: 'Manual Journal',
+        name: 'Journal',
         menu: 'Accounts',
         scope: 'user',
         menuSortOrder: 6,

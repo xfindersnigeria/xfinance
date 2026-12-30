@@ -112,6 +112,9 @@ d('ledger flows (integration)', () => {
     await prisma.openingBalance.deleteMany({ where: { entityId } });
     await prisma.journal.updateMany({ where: { entityId }, data: { reversalOfId: null } });
     await prisma.journal.deleteMany({ where: { entityId } });
+    await prisma.receiptItem.deleteMany({ where: { receipt: { entityId } } });
+    await prisma.receipt.deleteMany({ where: { entityId } });
+    await prisma.expenses.deleteMany({ where: { entityId } });
     await prisma.bankAccount.deleteMany({ where: { entityId } });
     await prisma.account.deleteMany({ where: { entityId } });
     await prisma.accountSubCategory.deleteMany({ where: { groupId } });
@@ -665,6 +668,78 @@ d('ledger flows (integration)', () => {
       expect(fixed.date.toISOString().slice(0, 10)).toBe('2026-04-13');
       // a second correction of the same (now reversed) entry is refused
       await expect(svc.correct(wrong.id, { direction: 'out', kind: 'drawing', accountId: acct['Directors Equity'], reason: 'again' }, entityId, groupId)).rejects.toThrow(/posted, not yet reversed/);
+    });
+
+    it('an imported expense that was really a drawing is corrected, and the expense stops counting', async () => {
+      const { ExpensesService } = await import('@/purchases/expenses/expenses.service');
+      const { ReceiptService } = await import('@/sales/receipt/receipt.service');
+      const { OwnerEntriesService } = await import('@/accounts/journal/owner-entries.service');
+      const jobs: any[] = [];
+      const bullmq = { addJob: async () => undefined, addBulkJobs: async (j: any[]) => void jobs.push(...j) } as any;
+      const cache = { invalidateEntityDashboardCache: async () => undefined } as any;
+      const expenses = new ExpensesService(prisma, {} as any, bullmq, cache);
+      const receipts = new ReceiptService(prisma, bullmq, cache, {} as any);
+      const svc = new OwnerEntriesService(prisma, cache);
+      const bank0 = await bal(acct['Kobo Bank']);
+      const fees0 = await bal(acct['Kobo Fees']);
+      const eq0 = await bal(acct['Directors Equity']);
+      await expenses.bulkImportExpenses({ importId: `cx${sfx}`, paymentAccountId: acct['Kobo Bank'], items: [
+        { key: '1', date: '2026-02-10', description: 'Was really the director', amount: 300, expenseAccountId: acct['Kobo Fees'] },
+      ] } as any, entityId, groupId);
+      await receipts.bulkImportReceipts({ importId: `cr${sfx}`, depositTo: acct['Kobo Bank'], items: [
+        { key: '1', date: '2026-02-11', description: 'Was really owner money', amount: 500, incomeAccountId: acct['Kobo Sales'] },
+      ] } as any, entityId, groupId);
+      const ej = jobs.filter((j) => j.data?.expenseId).pop();
+      const rj = jobs.filter((j) => j.data?.receiptId).pop();
+      await processor.handleExpenseJournalPosting({ id: 'cx', data: ej.data });
+      await processor.handleReceiptJournalPosting({ id: 'cr', data: rj.data });
+      const expJ = await prisma.journal.findFirst({ where: { entityId, reference: { startsWith: 'EXP' }, description: { contains: ej.data.expenseId ? '' : '' } }, orderBy: { createdAt: 'desc' } });
+      const rctJ = await prisma.journal.findFirst({ where: { entityId, reference: { startsWith: 'RCT' } }, orderBy: { createdAt: 'desc' } });
+      expect(Math.abs((await bal(acct['Kobo Bank'])) - bank0 - 200)).toBeLessThan(0.005); // -300 + 500
+
+      // an expense is money OUT: it cannot be corrected into income, and the other way round
+      await expect(svc.correct(expJ.id, { direction: 'out', kind: 'income', accountId: acct['Kobo Sales'], reason: 'x' }, entityId, groupId)).rejects.toThrow(/money coming in/);
+      // the account must fit the type: an expense account for an expense
+      await expect(svc.correct(expJ.id, { direction: 'out', kind: 'expense', accountId: acct['Directors Equity'], reason: 'x' }, entityId, groupId)).rejects.toThrow(/expense account/);
+
+      const r1: any = await svc.correct(expJ.id, { direction: 'out', kind: 'drawing', accountId: acct['Directors Equity'], reason: 'It was a drawing' }, entityId, groupId);
+      const r2: any = await svc.correct(rctJ.id, { direction: 'in', kind: 'contribution', accountId: acct['Directors Equity'], reason: 'It was owner money' }, entityId, groupId);
+      expect(r1.corrected).toMatch(/^OWD/);
+      expect(r2.corrected).toMatch(/^OWC/);
+      // the bank is unchanged (still out 300 and in 500); the expense and the income disappear; equity carries both
+      expect(Math.abs((await bal(acct['Kobo Bank'])) - bank0 - 200)).toBeLessThan(0.005);
+      expect(Math.abs((await bal(acct['Kobo Fees'])) - fees0)).toBeLessThan(0.005);
+      expect(Math.abs((await bal(acct['Directors Equity'])) - eq0 - 200)).toBeLessThan(0.005);
+      const exp = await prisma.expenses.findUnique({ where: { id: ej.data.expenseId } });
+      const rec = await prisma.receipt.findUnique({ where: { id: rj.data.receiptId } });
+      expect(exp.status).toBe('reversed');
+      expect(rec.status).toBe('Void');
+      // and a corrected entry can itself be corrected again (e.g. to an expense account), once
+      const again: any = await svc.correct(r1.correctedId, { direction: 'out', kind: 'expense', accountId: acct['Kobo Fees'], reason: 'Changed our mind' }, entityId, groupId);
+      expect(again.corrected).toMatch(/^COR/);
+      expect(Math.abs((await bal(acct['Kobo Fees'])) - fees0 - 300)).toBeLessThan(0.005);
+    });
+
+    it('exports an account ledger for a date range: opening + movements = closing, rows in date order', async () => {
+      const { ledgerStatement } = await import('@/accounts/account-transaction/ledger-order.util');
+      const all: any = await ledgerStatement(prisma, acct['Kobo Bank'], entityId);
+      expect(all.rows.length).toBeGreaterThan(3);
+      expect(all.openingBalance).toBe(0);
+      // oldest first, and each balance follows from the one before
+      for (let i = 1; i < all.rows.length; i++) {
+        expect(all.rows[i].date >= all.rows[i - 1].date).toBe(true);
+        expect(Math.abs(all.rows[i].balance - all.rows[i - 1].balance - (all.rows[i].debit - all.rows[i].credit))).toBeLessThan(0.006); // bank = asset
+      }
+      const mid = all.rows[Math.floor(all.rows.length / 2)].date;
+      const part: any = await ledgerStatement(prisma, acct['Kobo Bank'], entityId, mid, undefined);
+      expect(part.rows.every((r: any) => r.date >= mid)).toBe(true);
+      expect(part.rows.length).toBeLessThan(all.rows.length);
+      // what the account held when the period began, plus the period's movement, is what it held at the end
+      expect(Math.abs(part.openingBalance + part.totalDebit - part.totalCredit - part.closingBalance)).toBeLessThan(0.006);
+      expect(part.closingBalance).toBe(all.closingBalance);
+      const none: any = await ledgerStatement(prisma, acct['Kobo Bank'], entityId, '2999-01-01', '2999-12-31');
+      expect(none.rows).toHaveLength(0);
+      expect(none.closingBalance).toBe(all.closingBalance); // nothing in the window: it still held that much
     });
 
     it('a bank transfer moves money between two banks, and is not booked twice from the other statement', async () => {

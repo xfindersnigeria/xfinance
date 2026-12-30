@@ -653,8 +653,8 @@ export interface OwnerEntryPayload {
 export interface CorrectOwnerEntryPayload {
   /** What the bank really did: "in" = money arrived */
   direction: "in" | "out";
-  kind: "contribution" | "drawing" | "transfer";
-  /** Equity account, or the other bank's ledger account for a transfer */
+  kind: "contribution" | "drawing" | "transfer" | "expense" | "income";
+  /** Equity / expense / income account, or the other bank's ledger account for a transfer */
   accountId: string;
   reason: string;
 }

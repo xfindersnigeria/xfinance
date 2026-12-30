@@ -137,7 +137,7 @@ export default function JournalDetail({ journalId, onClose }: JournalDetailProps
               </table>
             </div>
 
-            {canReverse && !reversing && /^(OWC|OWD)/.test(journal.reference ?? "") && (
+            {canReverse && !reversing && /^(OWC|OWD|EXP|RCT)/.test(journal.reference ?? "") && (
               <CorrectOwnerEntry journal={journal} onDone={onClose} />
             )}
 

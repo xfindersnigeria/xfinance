@@ -14,14 +14,19 @@ export interface PdfItem {
 }
 
 type Left = { kind: "date" | "desc" | "other"; label: string; x: number };
-type Num = { label: string; x: number };
+type Num = { label: string; x: number; w: number };
 
-const NUM_LABEL = /^(deposit|deposits|credit|credits|cr|withdrawal|withdrawals|debit|debits|dr|amount|balance)$/i;
-const DESC_LABEL = /^(details|description|narration|narrative|particulars|remarks)$/i;
-const OTHER_LABEL = /^(branch|reference|ref|cheque|channel|teller)$/i;
+// A heading may be printed as one text item ("Trans Date", "Transaction Details", "Debit (NGN)") or
+// as one item per word, so a label matches on its last word, ignoring a trailing currency note.
+const NUM_LABEL = /^(?:[a-z.]+\s+)?(deposit|deposits|credit|credits|cr|withdrawal|withdrawals|debit|debits|dr|amount|balance)(?:\s*\(?[a-z₦$€£]{0,4}\)?)?$/i;
+const DESC_LABEL = /(^|\s)(details|description|narration|narrative|particulars|remarks)$/i;
+const OTHER_LABEL = /(^|\s)(branch|reference|ref|cheque|channel|teller)$/i;
+const DATE_LABEL = /\bdate\b/i;
 // 1,234.50 / 0.00 / (500.00) / -20.00, optionally behind a few letters that belong to the narrative
 const MONEY = /^([A-Za-z&]*)(\(?-?[\d,]*\d\.\d{2}\)?)$/;
 const DATE_TEXT = /\d{1,2}\s*[-\/.\s]\s*(?:[A-Za-z]{3,9}|\d{1,2})\s*[-\/.\s]\s*\d{2,4}/;
+// A piece of a printed date: "02/01/2026", "06", "MAR", "2026". Anything else under a date heading is narrative.
+const DATE_PIECE = /^(?:[\d\-\/.:]+|(?:jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*\.?,?)$/i;
 const OPENING_TEXT = /brought\s+forward|opening\s+balance|balance\s+b\/f/i;
 const END_TEXT = /end\s+of\s+statement/i;
 
@@ -48,8 +53,8 @@ function readHeader(rawLine: PdfItem[]): { left: Left[]; nums: Num[] } | null {
     } else line.push(it);
   }
   const words = line.map((i) => i.s.trim().toLowerCase());
-  if (!words.some((w) => w === "balance")) return null;
-  if (!words.some((w) => NUM_LABEL.test(w) && w !== "balance")) return null;
+  if (!words.some((w) => /(^|\s)balance$/.test(w))) return null;
+  if (!words.some((w) => NUM_LABEL.test(w) && !/balance$/.test(w))) return null;
 
   const left: Left[] = [];
   const nums: Num[] = [];
@@ -69,11 +74,11 @@ function readHeader(rawLine: PdfItem[]): { left: Left[]; nums: Num[] } | null {
     if (!w) continue;
     if (NUM_LABEL.test(w)) {
       close("other");
-      nums.push({ label: w, x: it.x });
+      nums.push({ label: w, x: it.x, w: it.w });
       continue;
     }
     pending.push(it);
-    if (/^date$/i.test(w)) close("date");
+    if (DATE_LABEL.test(w)) close("date");
     else if (DESC_LABEL.test(w)) close("desc");
     else if (OTHER_LABEL.test(w)) close("other");
   }
@@ -102,11 +107,17 @@ export function buildStatementGrid(pages: PdfItem[][]): Cell[][] {
   let header: { left: Left[]; nums: Num[] } | null = null;
   let firstHeader: { left: Left[]; nums: Num[] } | null = null;
   const rows: Cell[][] = [];
-  let lastDesc: { row: Cell[]; idx: number } | null = null;
   let done = false;
+  // Narrative text can sit above, on or below the line that carries the date and amounts (banks differ),
+  // so each piece is attached to the nearest transaction line on its page, not just the one before it.
+  type Txn = { row: Cell[]; idx: number; y: number; own: string; parts: { y: number; s: string }[] };
+  const txns: Txn[] = [];
+  let lastTxn: Txn | null = null;
 
   for (const page of pages) {
     if (done) break;
+    const pageTxns: Txn[] = [];
+    const frags: { y: number; s: string }[] = [];
     for (const line of toLines(page)) {
       const text = line.map((i) => i.s).join(" ");
       const h = readHeader(line);
@@ -123,7 +134,6 @@ export function buildStatementGrid(pages: PdfItem[][]): Cell[][] {
 
       const dateG = header.left.filter((l) => l.kind === "date");
       const descG = header.left.find((l) => l.kind === "desc")!;
-      const numX = header.nums.map((n) => n.x);
       const bucket = { dates: dateG.map(() => [] as PdfItem[]), desc: [] as { x: number; w: number; s: string }[], nums: header.nums.map(() => "") };
       let junkLeft = false;
 
@@ -134,9 +144,11 @@ export function buildStatementGrid(pages: PdfItem[][]): Cell[][] {
         if (m) {
           // nearest money column by where the amount starts (letters stuck in front are narrative overflow)
           const startX = it.x + (m[1] ? Math.min(it.w * (m[1].length / s.length), 12) : 0);
+          // amounts are usually right-aligned under their heading, sometimes left-aligned: match on either edge
+          const gap = (n: Num) => Math.min(Math.abs(n.x - startX), Math.abs(n.x + n.w - (it.x + it.w)));
           let best = 0;
-          numX.forEach((nx, i) => { if (Math.abs(nx - startX) < Math.abs(numX[best] - startX)) best = i; });
-          if (Math.abs(numX[best] - startX) <= 45) {
+          header.nums.forEach((n, i) => { if (gap(n) < gap(header!.nums[best])) best = i; });
+          if (gap(header.nums[best]) <= 45) {
             bucket.nums[best] = m[2];
             if (m[1]) bucket.desc.push({ x: it.x, w: it.w * (m[1].length / s.length), s: m[1] });
             continue;
@@ -146,7 +158,8 @@ export function buildStatementGrid(pages: PdfItem[][]): Cell[][] {
         // details (also catching a clipped Reference tail), or a column we do not need (branch)
         const owner = [...header.left].reverse().find((l) => it.x + 3 >= l.x);
         if (!owner) junkLeft = true;
-        else if (owner.kind === "date") bucket.dates[dateG.indexOf(owner)].push(it);
+        else if (owner.kind === "date" && (DATE_PIECE.test(s) || DATE_TEXT.test(s))) bucket.dates[dateG.indexOf(owner)].push(it);
+        else if (owner.kind === "date") bucket.desc.push({ x: it.x, w: it.w, s }); // narrative printed left of its own heading
         else if (owner.kind === "desc") bucket.desc.push({ x: it.x, w: it.w, s });
       }
 
@@ -158,15 +171,31 @@ export function buildStatementGrid(pages: PdfItem[][]): Cell[][] {
       if (isTxn && hasMoney) {
         const row: Cell[] = [...dates, desc, ...bucket.nums];
         rows.push(row);
-        lastDesc = { row, idx: dates.length };
+        const txn: Txn = { row, idx: dates.length, y: line[0].y, own: desc, parts: [] };
+        txns.push(txn);
+        pageTxns.push(txn);
+        lastTxn = txn;
       } else if (!isTxn && OPENING_TEXT.test(desc) && hasMoney) {
         rows.push([...dates.map(() => ""), desc, ...bucket.nums]);
-        lastDesc = null;
-      } else if (!isTxn && !hasMoney && !junkLeft && desc && lastDesc && dates.every((d) => d === "")) {
-        // the rest of a narrative that wrapped onto a second line
-        lastDesc.row[lastDesc.idx] = `${lastDesc.row[lastDesc.idx]} ${desc}`.trim();
+        lastTxn = null;
+      } else if (!isTxn && !hasMoney && !junkLeft && desc && dates.every((d) => d === "")) {
+        // the rest of a narrative that wrapped onto another line
+        frags.push({ y: line[0].y, s: desc });
       }
     }
+    for (const f of frags) {
+      let best: Txn | null = null;
+      for (const t of pageTxns) if (!best || Math.abs(t.y - f.y) < Math.abs(best.y - f.y) - 0.5) best = t;
+      // nothing on this page (or far from every line): it continues the last line of the page before
+      const far = best ? Math.abs(best.y - f.y) > 40 : true;
+      const target: Txn | null = best && !far ? best : far && lastTxn && !pageTxns.length ? lastTxn : best;
+      if (target) target.parts.push(f);
+    }
+  }
+  for (const t of txns) {
+    if (!t.parts.length) continue;
+    const all = [...t.parts, ...(t.own ? [{ y: t.y, s: t.own }] : [])].sort((a, b) => b.y - a.y);
+    t.row[t.idx] = all.map((p) => p.s).join(" ").replace(/\s+/g, " ").trim();
   }
 
   if (!firstHeader || !rows.length) return [];

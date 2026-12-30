@@ -1,5 +1,6 @@
-import React from "react";
-import { ArrowLeft, Landmark } from "lucide-react";
+import React, { useState } from "react";
+import { ArrowLeft, Download, Landmark } from "lucide-react";
+import LedgerExportDialog from "@/components/local/shared/LedgerExportDialog";
 import { AccountProfile } from "./types";
 import { Button } from "@/components/ui/button";
 
@@ -12,6 +13,7 @@ export default function AccountProfileHeader({
   profile,
   onBack,
 }: AccountProfileHeaderProps) {
+  const [exportOpen, setExportOpen] = useState(false);
   return (
     <>
     <div className="flex items-center justify-between w-full">
@@ -26,11 +28,10 @@ export default function AccountProfileHeader({
           <span className="hidden sm:inline">Back to Accounts</span>
           <span className="sm:hidden">Back</span>
         </Button>
-        {/* <Badge
-          className={`${getStatusColor(invoice.status)} shrink-0  md:hidden`}
-        >
-          {invoice.status}
-        </Badge> */}
+        <Button variant="outline" size="sm" className="gap-2" onClick={() => setExportOpen(true)}>
+          <Download className="w-4 h-4" /> Export Ledger
+        </Button>
+        <LedgerExportDialog open={exportOpen} onOpenChange={setExportOpen} accountId={profile.id} accountName={profile.name} />
       </div>
     <div className="bg-white rounded-xl shadow-sm p-6 border border-gray-200 mb-6">
       

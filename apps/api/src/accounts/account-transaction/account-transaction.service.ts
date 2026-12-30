@@ -10,7 +10,7 @@ import {
 } from './dto/account-transaction.dto';
 import { AccountTransactionWhereInput } from 'prisma/generated/models';
 import { CacheService } from '@/cache/cache.service';
-import { orderedLedger } from './ledger-order.util';
+import { orderedLedger, ledgerStatement } from './ledger-order.util';
 
 @Injectable()
 export class AccountTransactionService {
@@ -288,6 +288,17 @@ export class AccountTransactionService {
         totalPages: Math.ceil(total / pageSize),
       },
     };
+  }
+
+  /** One account's ledger between two dates (opening balance, every row, closing balance) for export */
+  async getLedgerStatement(accountId: string, entityId: string, from?: string, to?: string) {
+    const iso = /^\d{4}-\d{2}-\d{2}$/;
+    if ((from && !iso.test(from)) || (to && !iso.test(to))) throw new BadRequestException('Dates must be YYYY-MM-DD');
+    if (from && to && from > to) throw new BadRequestException('The start date is after the end date');
+    const account = await this.prisma.account.findUnique({ where: { id: accountId }, select: { entityId: true } });
+    if (!account) throw new NotFoundException('Account not found');
+    if (account.entityId !== entityId) throw new BadRequestException('Access denied');
+    return ledgerStatement(this.prisma, accountId, entityId, from, to);
   }
 
   /**

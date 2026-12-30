@@ -7,6 +7,22 @@ import { BulkRowError, importRowId, parseImportDate, rowKeyOf } from '@/lib/bulk
 import { postJournalToLedger } from '../ledger/ledger-post.util';
 
 export type OwnerEntryKind = 'contribution' | 'drawing' | 'transfer';
+export type CorrectKind = OwnerEntryKind | 'expense' | 'income';
+const CORRECT_KINDS: CorrectKind[] = ['contribution', 'drawing', 'transfer', 'expense', 'income'];
+const KIND_LABEL: Record<CorrectKind, string> = {
+  contribution: 'Owner contribution',
+  drawing: 'Owner drawing',
+  transfer: 'Bank transfer',
+  expense: 'Expense',
+  income: 'Income',
+};
+const ACCOUNT_PROMPT: Record<CorrectKind, string> = {
+  contribution: 'an equity account',
+  drawing: 'an equity account',
+  transfer: 'the other bank account',
+  expense: 'an expense account',
+  income: 'an income account',
+};
 
 export interface OwnerEntryItem {
   key?: string;
@@ -216,15 +232,16 @@ export class OwnerEntriesService {
   }
 
   /**
-   * Correct a posted owner contribution / drawing that was booked the wrong way or to the wrong
-   * account: the original is reversed and a corrected entry posted, on the original date, in ONE
-   * transaction (both or neither). Nothing is deleted - the original stays as Reversed.
+   * Correct a posted entry that was booked the wrong way or to the wrong account: an owner
+   * contribution / drawing, or the journal of an expense or an income receipt. The original is
+   * reversed (its expense / receipt stops counting) and the right entry posted on the original date,
+   * in ONE transaction (both or neither). Nothing is deleted - the original stays as Reversed.
    * `direction` is what the bank really did (in = money arrived), which is what fixes a drawing
-   * that was posted as a contribution.
+   * that was posted as a contribution, or an expense that was really a drawing.
    */
   async correct(
     id: string,
-    body: { direction?: 'in' | 'out'; kind?: OwnerEntryKind; accountId?: string; reason?: string },
+    body: { direction?: 'in' | 'out'; kind?: CorrectKind; accountId?: string; reason?: string },
     entityId: string,
     groupId: string,
   ) {
@@ -232,10 +249,16 @@ export class OwnerEntriesService {
     if (!reason) throw new BadRequestException('Give a reason for the correction');
     const { direction, kind, accountId } = body ?? {};
     if (direction !== 'in' && direction !== 'out') throw new BadRequestException('Say whether money came in or went out');
-    if (kind !== 'contribution' && kind !== 'drawing' && kind !== 'transfer') throw new BadRequestException('Choose the correct type');
-    if ((kind === 'contribution' && direction !== 'in') || (kind === 'drawing' && direction !== 'out')) {
+    if (!kind || !CORRECT_KINDS.includes(kind)) throw new BadRequestException('Choose the correct type');
+    const wrongWay: Partial<Record<CorrectKind, 'in' | 'out'>> = {
+      contribution: 'in',
+      income: 'in',
+      drawing: 'out',
+      expense: 'out',
+    };
+    if (wrongWay[kind] && wrongWay[kind] !== direction) {
       throw new BadRequestException(
-        kind === 'contribution' ? 'An owner contribution is money coming in' : 'An owner drawing is money going out',
+        wrongWay[kind] === 'in' ? `${KIND_LABEL[kind]} is money coming in` : `${KIND_LABEL[kind]} is money going out`,
       );
     }
 
@@ -244,42 +267,66 @@ export class OwnerEntriesService {
     if (original.status !== 'Active' || original.reversalOfId) {
       throw new BadRequestException('Only a posted, not yet reversed entry can be corrected');
     }
-    const isContributionRef = original.reference.startsWith('OWC');
-    if (!isContributionRef && !original.reference.startsWith('OWD')) {
-      throw new BadRequestException('Only owner contributions and drawings can be corrected here. Use Reverse for other entries.');
+    const source = (['OWC', 'OWD', 'EXP', 'RCT'] as const).find((p) => original.reference.startsWith(p));
+    if (!source) {
+      throw new BadRequestException('Only owner entries, expenses and income receipts can be corrected here. Use Reverse for other entries.');
     }
     const oldLines = (original.lines as any[]) ?? [];
-    // The bank leg: debited by a contribution, credited by a drawing
-    const bankLeg = oldLines.find((l) => (isContributionRef ? l.debit > 0 : l.credit > 0));
-    if (!bankLeg || oldLines.length !== 2) throw new BadRequestException('This entry does not have the expected two lines');
+    if (oldLines.length !== 2) {
+      throw new BadRequestException('This entry has more than two lines (tax, discount or stock). Reverse it and post the right entry instead.');
+    }
+    if (!accountId) throw new BadRequestException(`Choose ${ACCOUNT_PROMPT[kind]}`);
+
+    // The bank leg: the leg on a bank account; otherwise by how this kind of entry is built
+    // (contribution / receipt debit the bank, drawing / expense credit it)
+    const banks = new Set(
+      (
+        await this.prisma.bankAccount.findMany({
+          where: { entityId, linkedAccountId: { in: oldLines.map((l) => l.accountId) } },
+          select: { linkedAccountId: true },
+        })
+      ).map((b) => b.linkedAccountId),
+    );
+    const onBank = oldLines.filter((l) => banks.has(l.accountId));
+    const debitsBank = source === 'OWC' || source === 'RCT';
+    const bankLeg = onBank.length === 1 ? onBank[0] : oldLines.find((l) => (debitsBank ? l.debit > 0 : l.credit > 0));
+    if (!bankLeg) throw new BadRequestException('Could not tell which line is the bank');
     const amount = round2(bankLeg.debit || bankLeg.credit);
     const bankId: string = bankLeg.accountId;
-    if (!accountId) throw new BadRequestException(kind === 'transfer' ? 'Choose the other bank account' : 'Choose an equity account');
 
+    const typeNeeded: Partial<Record<CorrectKind, string>> = { contribution: 'Equity', drawing: 'Equity', expense: 'Expenses', income: 'Revenue' };
     if (kind === 'transfer') {
       const ok = accountId !== bankId && (await this.prisma.bankAccount.findFirst({ where: { entityId, linkedAccountId: accountId }, select: { id: true } }));
       if (!ok) throw new BadRequestException('Choose the other bank account of this entity');
     } else {
-      const eq = await this.prisma.account.findFirst({
-        where: { id: accountId, entityId, subCategory: { category: { type: { name: 'Equity' } } } },
+      const ok = await this.prisma.account.findFirst({
+        where: { id: accountId, entityId, subCategory: { category: { type: { name: typeNeeded[kind] as string } } } },
         select: { id: true },
       });
-      if (!eq) throw new BadRequestException('Choose an equity account of this entity');
+      if (!ok) throw new BadRequestException(`Choose ${ACCOUNT_PROMPT[kind]} of this entity`);
     }
 
-    const wasPosted = await this.prisma.accountTransaction.count({ where: { entityId, relatedEntityId: id, relatedEntityType: 'Journal' } });
-    if (!wasPosted) throw new BadRequestException('This entry has not been posted to the ledger, so there is nothing to correct');
+    // What this entry was posted for: the ledger rows tied to it, by journal id or reference
+    const posted = await this.prisma.accountTransaction.findMany({
+      where: { entityId, OR: [{ relatedEntityId: id, relatedEntityType: 'Journal' }, { reference: original.reference }] },
+      select: { relatedEntityType: true, relatedEntityId: true },
+    });
+    if (!posted.length) throw new BadRequestException('This entry has not been posted to the ledger, so there is nothing to correct');
+    if (posted.some((p) => !p.relatedEntityType || !['Journal', 'Expense', 'Receipt'].includes(p.relatedEntityType))) {
+      throw new BadRequestException('This entry was created by another module. Reverse it from where it was created.');
+    }
+    const sourceIds = (type: string) => [...new Set(posted.filter((p) => p.relatedEntityType === type).map((p) => p.relatedEntityId as string))].filter(Boolean);
 
-    const text = (original.description || '').replace(/^(Owner contribution|Owner drawing|Bank transfer) - /, '').slice(0, 300);
-    const label = kind === 'transfer' ? 'Bank transfer' : kind === 'contribution' ? 'Owner contribution' : 'Owner drawing';
+    const text = (original.description || '').replace(/^(Owner contribution|Owner drawing|Bank transfer) - /, '').replace(/ \(corrected from [A-Z0-9]+\)$/, '').slice(0, 300);
+    const label = KIND_LABEL[kind];
     const out = direction === 'out';
     const newLines = [
       { accountId: out ? accountId : bankId, description: text, debit: amount, credit: 0 },
       { accountId: out ? bankId : accountId, description: text, debit: 0, credit: amount },
     ];
-    // Contribution: Dr bank / Cr equity. Drawing: Dr equity / Cr bank. Transfer: the other bank takes the other side.
     const reversedLines = oldLines.map((l) => ({ ...l, debit: l.credit || 0, credit: l.debit || 0, description: `Reversal: ${l.description || original.description}` }));
-    const newRef = generateJournalReference(kind === 'transfer' ? 'TRF' : kind === 'contribution' ? 'OWC' : 'OWD');
+    const prefix = { contribution: 'OWC', drawing: 'OWD', transfer: 'TRF', expense: 'EXP', income: 'RCT' }[kind];
+    const newRef = generateJournalReference(kind === 'expense' || kind === 'income' ? 'COR' : prefix);
     const revRef = generateJournalReference('REV');
 
     const result = await this.prisma.$transaction(async (tx) => {
@@ -288,6 +335,15 @@ export class OwnerEntriesService {
         data: { status: 'Reversed', reversedAt: new Date(), reversalReason: reason },
       });
       if (claimed.count !== 1) throw new BadRequestException('This entry has already been reversed or corrected');
+      // The source record stays for the audit trail but stops counting
+      const expenseIds = sourceIds('Expense');
+      if (expenseIds.length) {
+        await tx.expenses.updateMany({ where: { id: { in: expenseIds }, entityId }, data: { status: 'reversed', reversedAt: new Date(), reversalReason: reason } });
+      }
+      const receiptIds = sourceIds('Receipt');
+      if (receiptIds.length) {
+        await tx.receipt.updateMany({ where: { id: { in: receiptIds }, entityId }, data: { status: 'Void' } });
+      }
       const reversal = await tx.journal.create({
         data: {
           description: `Reversal of ${original.reference} — ${reason}`,

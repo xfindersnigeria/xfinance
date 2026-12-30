@@ -156,15 +156,39 @@ function serialToIso(serial: number): string {
   return `${d.getUTCFullYear()}-${pad(d.getUTCMonth() + 1)}-${pad(d.getUTCDate())}`;
 }
 
+function validYmd(y: number, mo: number, d: number): boolean {
+  if (mo < 1 || mo > 12 || d < 1) return false;
+  return d <= new Date(Date.UTC(y, mo, 0)).getUTCDate();
+}
+
+/**
+ * Some readers (notably AI) hand back every date as YYYY-DD-MM. That is certain, not a guess, when
+ * some date has a "month" above 12 and none has a "day" above 12; then the whole column is swapped.
+ */
+function isoDayMonthSwapped(cells: Cell[]): boolean {
+  let monthOver12 = false;
+  let dayOver12 = false;
+  for (const c of cells) {
+    const m = typeof c === "string" ? c.trim().match(/^(\d{4})-(\d{2})-(\d{2})/) : null;
+    if (!m) continue;
+    if (+m[2] > 12) monthOver12 = true;
+    if (+m[3] > 12) dayOver12 = true;
+  }
+  return monthOver12 && !dayOver12;
+}
+
+const swapIso = (c: Cell): Cell => (typeof c === "string" ? c.trim().replace(/^(\d{4})-(\d{2})-(\d{2})/, "$1-$3-$2") : c);
+
 /** A date in any layout statements use. Day-first for 12/03/2026 (Nigerian banks). null if not a date. */
 export function parseDate(c: Cell): string | null {
   if (typeof c === "number") return c >= 20000 && c <= 80000 ? serialToIso(c) : null;
   if (typeof c !== "string") return null;
   const s = c.trim();
   let m = s.match(/^(\d{4})-(\d{2})-(\d{2})/);
-  if (m) return `${m[1]}-${m[2]}-${m[3]}`;
+  // A real calendar date only: "2026-27-01" (day and month the wrong way round) is not one
+  if (m) return validYmd(+m[1], +m[2], +m[3]) ? `${m[1]}-${m[2]}-${m[3]}` : null;
   m = s.match(/^(\d{1,2})[\/\-.](\d{1,2})[\/\-.](\d{4})$/);
-  if (m) return `${m[3]}-${pad(+m[2])}-${pad(+m[1])}`;
+  if (m) return validYmd(+m[3], +m[2], +m[1]) ? `${m[3]}-${pad(+m[2])}-${pad(+m[1])}` : null;
   m = s.match(/^(\d{1,2})[\s\-\/]([A-Za-z]{3,4})[a-z]*[\s\-\/,]*(\d{4})$/);
   if (m && MONTHS[m[2].toLowerCase()]) return `${m[3]}-${pad(MONTHS[m[2].toLowerCase()])}-${pad(+m[1])}`;
   // 06-MAR-26 (two-digit year, as printed on many bank PDFs)
@@ -281,6 +305,8 @@ export function analyzeStatement(
 
   const rows: StatementRow[] = [];
   const unreadable: UnreadableRow[] = [];
+  const dateCol: number = cols.date;
+  const datesSwapped = isoDayMonthSwapped(raw.slice(headerRow + 1).flatMap((r) => splitLines(r?.[dateCol]).map((x) => x as Cell)));
   let opening: number | null = null;
   let closing: number | null = null;
 
@@ -291,8 +317,16 @@ export function analyzeStatement(
     return parseNumber(lines.length === n ? lines[i] : lines[0]);
   };
 
+  // When the whole date column is YYYY-DD-MM, put every date the right way round before reading rows
+  const fixRow = (row: Cell[] | undefined): Cell[] | undefined => {
+    if (!datesSwapped || !row || typeof row[dateCol] !== "string") return row;
+    const copy = [...row];
+    copy[dateCol] = splitLines(row[dateCol]).map((l) => swapIso(l)).join("\n");
+    return copy;
+  };
+
   for (let i = headerRow + 1; i < raw.length; i++) {
-    const r = raw[i];
+    const r = fixRow(raw[i]);
     if (!r || r.every((c) => c === "" || c === null || c === undefined)) continue;
     const sourceRow = i + 1;
     const desc = clean(r[cols.description]).toLowerCase();
@@ -327,7 +361,8 @@ export function analyzeStatement(
       if (n > 1 && !descSplits) flags.push("Description could not be split reliably");
       const dateRaw = typeof r[cols.date] === "number" ? (r[cols.date] as number) : dateLines[k];
       const date = parseDate(dateRaw) ?? clean(dateRaw);
-      if (!parseDate(dateRaw)) flags.push("Date could not be read");
+      if (!parseDate(dateRaw)) flags.push("Date could not be read - type the right date");
+      else if (datesSwapped) flags.push("Day and month were the wrong way round in the file and have been corrected - check the date");
 
       let debit = numAt(r, cols.debit, k, n) ?? 0;
       let credit = numAt(r, cols.credit, k, n) ?? 0;

@@ -9,6 +9,7 @@ import BulkExpenseModal from "@/components/features/user/banking/details/BulkExp
 import BulkIncomeModal from "@/components/features/user/banking/details/BulkIncomeModal";
 import BulkStatementModal from "@/components/features/user/banking/details/BulkStatementModal";
 import { useBankAccount } from "@/lib/api/hooks/useBanking";
+import LedgerExportDialog from "@/components/local/shared/LedgerExportDialog";
 
 export default function BankAccountDetailsPage() {
   const router = useRouter();
@@ -17,6 +18,7 @@ export default function BankAccountDetailsPage() {
   const [bulkExpenseOpen, setBulkExpenseOpen] = useState(false);
   const [bulkIncomeOpen, setBulkIncomeOpen] = useState(false);
   const [statementOpen, setStatementOpen] = useState(false);
+  const [exportOpen, setExportOpen] = useState(false);
 
   const { data: accountData } = useBankAccount(id);
   const linkedAccountId = (accountData as any)?.linkedAccountId ?? "";
@@ -63,9 +65,11 @@ export default function BankAccountDetailsPage() {
               <PlusCircle className="w-4 h-4" /> Bulk Income
             </Button>
           )}
-          <Button variant="outline" className="gap-2">
-            <Download className="w-4 h-4" /> Export Ledger
-          </Button>
+          {linkedAccountId && (
+            <Button variant="outline" className="gap-2" onClick={() => setExportOpen(true)}>
+              <Download className="w-4 h-4" /> Export Ledger
+            </Button>
+          )}
           <Button
             variant="outline"
             className="gap-2"
@@ -76,6 +80,10 @@ export default function BankAccountDetailsPage() {
         </div>
       </div>
       <BankAccountLedger />
+
+      {linkedAccountId && (
+        <LedgerExportDialog open={exportOpen} onOpenChange={setExportOpen} accountId={linkedAccountId} accountName={accountName || "Bank account"} />
+      )}
 
       {linkedAccountId && (
         <BulkExpenseModal

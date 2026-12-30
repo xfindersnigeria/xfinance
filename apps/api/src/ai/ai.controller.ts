@@ -117,10 +117,10 @@ export class AiController {
     if (!getEffectiveEntityId(req)) throw new BadRequestException('Entity ID is required');
     if (!isAiPurpose(purpose)) throw new BadRequestException('Unknown import type');
     if (!file) throw new BadRequestException('Attach a PDF file');
-    // Check the content, not the file name
-    if (file.buffer.subarray(0, 5).toString('latin1') !== '%PDF-') {
-      throw new BadRequestException('This does not look like a PDF file');
-    }
-    return this.ai.extractTable(req.user?.id as string, purpose, file.buffer);
+    // Check the content, not the file name. The PDF standard allows stray bytes before the header
+    // (some banks print a line of text there), so look for it in the first 1 KB and drop what precedes it.
+    const at = file.buffer.subarray(0, 1024).indexOf('%PDF-', 0, 'latin1');
+    if (at < 0) throw new BadRequestException('This does not look like a PDF file');
+    return this.ai.extractTable(req.user?.id as string, purpose, at > 0 ? file.buffer.subarray(at) : file.buffer);
   }
 }

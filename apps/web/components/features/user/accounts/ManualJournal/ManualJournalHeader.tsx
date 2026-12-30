@@ -11,9 +11,9 @@ export default function ManualJournalHeader({
     <div className="mb-6">
       <div className="flex items-start justify-between">
         <div>
-          <h2 className="text-2xl font-bold text-primary">Accounts</h2>
+          <h2 className="text-2xl font-bold text-primary">Journals</h2>
           <p className="text-muted-foreground">
-            Manage chart of accounts, journal entries, and budgets{" "}
+            Create manual journals and review every journal entry{" "}
           </p>
         </div>
         <div className="flex items-center gap-3">

@@ -235,7 +235,7 @@ export class AiService {
       'Skip page headers, footers, opening/closing balance summary lines and totals.',
       `Use these column headers, in this order: ${targets.map((t) => t.key).join(', ')}.`,
       'Leave a cell as an empty string when the document has no value for it.',
-      'Dates as YYYY-MM-DD when you can read them unambiguously, otherwise exactly as printed.',
+      'Copy every date EXACTLY as printed (for example 06-MAR-26 or 27/01/2026): do not convert, reorder or reformat the day, month and year.',
       'Amounts as plain numbers without currency symbols or thousands separators.',
       purpose === 'statement'
         ? 'Also include "openingBalance" and "closingBalance" (numbers, or null if not printed).'

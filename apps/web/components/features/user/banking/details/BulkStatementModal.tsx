@@ -223,6 +223,18 @@ export default function BulkStatementModal({ open, onOpenChange, accountId, acco
   const patch = (key: string, p: Partial<Line>) =>
     setLines((prev) => prev.map((l) => (l.key === key ? { ...l, ...p } : l)));
 
+  /** The reviewer types the right date when the file's could not be read (or was read wrongly) */
+  function setDate(l: Line, date: string) {
+    const problem = rowProblem({ date, description: l.description, amount: l.amount });
+    const wasDateProblem = !!l.error?.startsWith("Invalid date");
+    patch(l.key, {
+      date,
+      error: problem ?? undefined,
+      flags: l.flags.filter((f) => !/^(Date could not be read|Day and month were)/.test(f)),
+      include: !problem && wasDateProblem && l.direction !== null ? true : l.include,
+    });
+  }
+
   type RowType = "in" | "out" | "contribution" | "drawing" | "invoice" | "bill" | "transfer";
   const typeOf = (l: Line): RowType | "" =>
     !l.direction ? "" : l.pay ? l.pay.kind : l.transfer ? "transfer" : l.owner ? (l.direction === "in" ? "contribution" : "drawing") : l.direction;
@@ -625,14 +637,32 @@ export default function BulkStatementModal({ open, onOpenChange, accountId, acco
                             onCheckedChange={(v) => patch(l.key, { include: v === true })}
                           />
                         </td>
-                        <td className="p-2 whitespace-nowrap">{l.date}</td>
+                        <td className="p-2 whitespace-nowrap">
+                          <input
+                            type="date"
+                            value={/^\d{4}-\d{2}-\d{2}$/.test(l.date) ? l.date : ""}
+                            onChange={(e) => setDate(l, e.target.value)}
+                            className={`h-8 rounded-md border bg-background px-2 text-sm ${l.error?.startsWith("Invalid date") ? "border-red-500" : "border-input"}`}
+                            aria-label="Transaction date"
+                          />
+                          {!/^\d{4}-\d{2}-\d{2}$/.test(l.date) && l.date && (
+                            <p className="mt-1 text-xs text-gray-500">Read as "{l.date}"</p>
+                          )}
+                        </td>
                         <td className="p-2 max-w-md">
                           <p className="break-words">{l.description}</p>
                           {[...l.flags, ...(l.error ? [l.error] : [])].map((f) => (
                             <p key={f} className="text-xs text-amber-700">{f}</p>
                           ))}
                         </td>
-                        <td className="p-2 text-right whitespace-nowrap">{fmtAmount(l.amount, sym)}</td>
+                        <td
+                          className={`p-2 text-right whitespace-nowrap font-medium ${
+                            l.direction === "in" ? "text-green-700" : l.direction === "out" ? "text-red-600" : ""
+                          }`}
+                        >
+                          {l.direction === "in" ? "+ " : l.direction === "out" ? "− " : ""}
+                          {fmtAmount(l.amount, sym)}
+                        </td>
                         <td className="p-2">
                           <Select value={typeOf(l)} onValueChange={(v) => changeType(l, v as RowType)}>
                             <SelectTrigger className="w-44"><SelectValue placeholder="Choose" /></SelectTrigger>

@@ -91,6 +91,19 @@ export class AccountTransactionController {
     );
   }
 
+  @Get('account/:accountId/ledger')
+  @ApiOperation({ summary: "An account's ledger between two dates, for export" })
+  async getLedgerStatement(
+    @Param('accountId') accountId: string,
+    @Req() req: Request,
+    @Query('from') from?: string,
+    @Query('to') to?: string,
+  ) {
+    const entityId = getEffectiveEntityId(req);
+    if (!entityId) throw new BadRequestException('Entity ID is required');
+    return this.transactionService.getLedgerStatement(accountId, entityId, from || undefined, to || undefined);
+  }
+
   /**
    * Get transactions for a specific bank account
    */
