@@ -33,6 +33,7 @@ import { useBulkImportReceipts } from "@/lib/api/hooks/useSales";
 import { fmtAmount, useEntityCurrencySymbol } from "@/lib/api/hooks/useCurrencyFormat";
 import { useDraft } from "@/lib/drafts/useDraft";
 import { BulkResult, newImportId, rowProblem } from "@/lib/drafts/importRows";
+import { normaliseDates } from "@/lib/import/dates";
 import { DraftBanner } from "@/components/local/shared/DraftBanner";
 
 const PAGE_SIZE = 200;
@@ -72,18 +73,6 @@ function autoMatch(col: string): TargetKey | "" {
   if (["ref", "reference", "refno", "txref", "cheque", "check"].some((k) => c.includes(k))) return "reference";
   if (["customer", "payer", "client", "payee", "party"].some((k) => c.includes(k))) return "customerName";
   return "";
-}
-
-function resolveDate(raw: string | number): string {
-  if (typeof raw === "number" && raw > 40000) {
-    const d = XLSX.SSF.parse_date_code(raw);
-    if (d) return `${d.y}-${String(d.m).padStart(2, "0")}-${String(d.d).padStart(2, "0")}`;
-  }
-  const s = String(raw).trim();
-  if (/^\d{4}-\d{2}-\d{2}/.test(s)) return s.slice(0, 10);
-  const dmy = s.match(/^(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{4})/);
-  if (dmy) return `${dmy[3]}-${dmy[2].padStart(2, "0")}-${dmy[1].padStart(2, "0")}`;
-  return s;
 }
 
 function parseAmt(raw: string | number | undefined): number {
@@ -252,8 +241,12 @@ export default function BulkIncomeModal({
   const autoCount = Object.values(mapping).filter(Boolean).length;
 
   function buildRows() {
-    return sheetRows
-      .filter((r) => r.some((c) => c !== "" && c !== null))
+    const kept = sheetRows.filter((r) => r.some((c) => c !== "" && c !== null));
+    // Dates may be written many ways (27/01/2026, 27-JAN-26, Jan 27 2026, Excel serials): read the
+    // whole column once, detect day-first / month-first, and keep one standard form
+    const dateIdx = mapping.date ? headers.indexOf(mapping.date) : -1;
+    const { dates } = normaliseDates(kept.map((r) => (dateIdx >= 0 ? (r[dateIdx] as string | number) : "")));
+    return kept
       .map((r, i) => {
         const get = (key: TargetKey) => {
           const col = mapping[key];
@@ -263,13 +256,20 @@ export default function BulkIncomeModal({
         };
         return {
           _rowIdx: i + 2,
-          date: resolveDate(get("date") as any),
+          date: dates[i],
           description: String(get("description") || ""),
           amount: parseAmt(get("amount") as any),
           reference: String(get("reference") || ""),
           customerName: String(get("customerName") || ""),
         };
       });
+  }
+
+  /** Type the right date when the file's could not be read (or was read wrongly) */
+  function setRowDate(idx: number, date: string) {
+    setRows((prev) =>
+      prev.map((r, i) => (i === idx ? { ...r, date, error: rowProblem({ date, description: r.description, amount: r.amount }) ?? undefined } : r)),
+    );
   }
 
   function goToPreview() {
@@ -499,7 +499,14 @@ export default function BulkIncomeModal({
                       <span className="text-xs text-gray-400">{r._rowIdx}</span>
                       <div>
                         <p className="text-xs font-medium text-gray-800 truncate">{r.description}</p>
-                        <p className="text-xs text-gray-400 font-mono">{r.date}</p>
+                        <input
+                        type="date"
+                        value={/^\d{4}-\d{2}-\d{2}$/.test(r.date) ? r.date : ""}
+                        onChange={(e) => setRowDate(i, e.target.value)}
+                        className={`mt-0.5 h-7 rounded-md border bg-background px-1.5 text-xs ${r.error?.startsWith("Invalid date") ? "border-red-500" : "border-input"}`}
+                        aria-label="Transaction date"
+                      />
+                      {!/^\d{4}-\d{2}-\d{2}$/.test(r.date) && r.date && <p className="text-xs text-gray-400">Read as "{r.date}"</p>}
                         {r.error && <p className="text-xs text-red-600">{r.error}</p>}
                       </div>
                       <span className="text-xs text-gray-600 truncate">{r.customerName || "—"}</span>

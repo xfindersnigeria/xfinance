@@ -11,6 +11,10 @@
  * Pure functions, no I/O.
  */
 
+import { parseDate, looksLikeDate, detectDateOrder } from "./dates";
+
+export { parseDate };
+
 export type Cell = string | number | null | undefined;
 export type Role = "date" | "valueDate" | "description" | "reference" | "debit" | "credit" | "amount" | "balance";
 export const ROLES: readonly Role[] = ["date", "valueDate", "description", "reference", "debit", "credit", "amount", "balance"];
@@ -145,22 +149,6 @@ export function parseNumber(c: Cell): number | null {
   return neg ? -n : n;
 }
 
-const MONTHS: Record<string, number> = {
-  jan: 1, feb: 2, mar: 3, apr: 4, may: 5, jun: 6, jul: 7, aug: 8, sep: 9, sept: 9, oct: 10, nov: 11, dec: 12,
-};
-const pad = (n: number) => String(n).padStart(2, "0");
-
-/** Excel serial -> YYYY-MM-DD (valid for any date after 1900-03-01) */
-function serialToIso(serial: number): string {
-  const d = new Date(Date.UTC(1899, 11, 30) + Math.floor(serial) * 86_400_000);
-  return `${d.getUTCFullYear()}-${pad(d.getUTCMonth() + 1)}-${pad(d.getUTCDate())}`;
-}
-
-function validYmd(y: number, mo: number, d: number): boolean {
-  if (mo < 1 || mo > 12 || d < 1) return false;
-  return d <= new Date(Date.UTC(y, mo, 0)).getUTCDate();
-}
-
 /**
  * Some readers (notably AI) hand back every date as YYYY-DD-MM. That is certain, not a guess, when
  * some date has a "month" above 12 and none has a "day" above 12; then the whole column is swapped.
@@ -179,28 +167,10 @@ function isoDayMonthSwapped(cells: Cell[]): boolean {
 
 const swapIso = (c: Cell): Cell => (typeof c === "string" ? c.trim().replace(/^(\d{4})-(\d{2})-(\d{2})/, "$1-$3-$2") : c);
 
-/** A date in any layout statements use. Day-first for 12/03/2026 (Nigerian banks). null if not a date. */
-export function parseDate(c: Cell): string | null {
-  if (typeof c === "number") return c >= 20000 && c <= 80000 ? serialToIso(c) : null;
-  if (typeof c !== "string") return null;
-  const s = c.trim();
-  let m = s.match(/^(\d{4})-(\d{2})-(\d{2})/);
-  // A real calendar date only: "2026-27-01" (day and month the wrong way round) is not one
-  if (m) return validYmd(+m[1], +m[2], +m[3]) ? `${m[1]}-${m[2]}-${m[3]}` : null;
-  m = s.match(/^(\d{1,2})[\/\-.](\d{1,2})[\/\-.](\d{4})$/);
-  if (m) return validYmd(+m[3], +m[2], +m[1]) ? `${m[3]}-${pad(+m[2])}-${pad(+m[1])}` : null;
-  m = s.match(/^(\d{1,2})[\s\-\/]([A-Za-z]{3,4})[a-z]*[\s\-\/,]*(\d{4})$/);
-  if (m && MONTHS[m[2].toLowerCase()]) return `${m[3]}-${pad(MONTHS[m[2].toLowerCase()])}-${pad(+m[1])}`;
-  // 06-MAR-26 (two-digit year, as printed on many bank PDFs)
-  m = s.match(/^(\d{1,2})[\s\-\/]([A-Za-z]{3,4})[a-z]*[\s\-\/,]*(\d{2})$/);
-  if (m && MONTHS[m[2].toLowerCase()]) return `${+m[3] < 70 ? 2000 + +m[3] : 1900 + +m[3]}-${pad(MONTHS[m[2].toLowerCase()])}-${pad(+m[1])}`;
-  return null;
-}
-
 const isDateCell = (c: Cell): boolean => {
   if (typeof c === "number") return parseDate(c) !== null;
   const lines = splitLines(c);
-  return lines.length > 0 && lines.every((l) => parseDate(l) !== null);
+  return lines.length > 0 && lines.every((l) => looksLikeDate(l));
 };
 
 const isNumberCell = (c: Cell): boolean => {
@@ -306,6 +276,7 @@ export function analyzeStatement(
   const rows: StatementRow[] = [];
   const unreadable: UnreadableRow[] = [];
   const dateCol: number = cols.date;
+  const dateOrder = detectDateOrder(raw.slice(headerRow + 1).flatMap((r) => splitLines(r?.[dateCol]).map((x) => x as Cell) as string[]));
   const datesSwapped = isoDayMonthSwapped(raw.slice(headerRow + 1).flatMap((r) => splitLines(r?.[dateCol]).map((x) => x as Cell)));
   let opening: number | null = null;
   let closing: number | null = null;
@@ -360,8 +331,9 @@ export function analyzeStatement(
       if (n > 1) flags.push("Split from a merged row - check against your statement");
       if (n > 1 && !descSplits) flags.push("Description could not be split reliably");
       const dateRaw = typeof r[cols.date] === "number" ? (r[cols.date] as number) : dateLines[k];
-      const date = parseDate(dateRaw) ?? clean(dateRaw);
-      if (!parseDate(dateRaw)) flags.push("Date could not be read - type the right date");
+      const date = parseDate(dateRaw, dateOrder) ?? clean(dateRaw);
+      if (!parseDate(dateRaw, dateOrder)) flags.push("Date could not be read - type the right date");
+      else if (dateOrder === "mdy") flags.push("Read as month/day/year because the file has dates like 12/25/2026 - check the date");
       else if (datesSwapped) flags.push("Day and month were the wrong way round in the file and have been corrected - check the date");
 
       let debit = numAt(r, cols.debit, k, n) ?? 0;

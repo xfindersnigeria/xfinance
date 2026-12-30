@@ -24,7 +24,8 @@ const OTHER_LABEL = /(^|\s)(branch|reference|ref|cheque|channel|teller)$/i;
 const DATE_LABEL = /\bdate\b/i;
 // 1,234.50 / 0.00 / (500.00) / -20.00, optionally behind a few letters that belong to the narrative
 const MONEY = /^([A-Za-z&]*)(\(?-?[\d,]*\d\.\d{2}\)?)$/;
-const DATE_TEXT = /\d{1,2}\s*[-\/.\s]\s*(?:[A-Za-z]{3,9}|\d{1,2})\s*[-\/.\s]\s*\d{2,4}/;
+// 27/01/2026, 27-JAN-26, 27 January 2026 | Jan 27, 2026 | 2026-01-27
+const DATE_TEXT = /\d{1,2}\s*[-\/.\s]\s*(?:[A-Za-z]{3,9}|\d{1,2})\s*[-\/.\s]\s*\d{2,4}|[A-Za-z]{3,9}\.?\s*\d{1,2},?\s*\d{2,4}|\d{4}\s*[-\/.]\s*\d{1,2}\s*[-\/.]\s*\d{1,2}/;
 // A piece of a printed date: "02/01/2026", "06", "MAR", "2026". Anything else under a date heading is narrative.
 const DATE_PIECE = /^(?:[\d\-\/.:]+|(?:jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*\.?,?)$/i;
 const OPENING_TEXT = /brought\s+forward|opening\s+balance|balance\s+b\/f/i;
