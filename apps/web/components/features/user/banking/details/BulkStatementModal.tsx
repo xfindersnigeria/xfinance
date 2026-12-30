@@ -20,7 +20,7 @@ import {
 import { analyzeStatement, type StatementAnalysis, type StatementRow } from "@/lib/import/statementTable";
 import { useAiEnabled } from "@/lib/api/hooks/useAi";
 import { useAccount } from "@/lib/api/hooks/useAccounts";
-import { useRecordStatementPayments } from "@/lib/api/hooks/useBanking";
+import { useBankAccounts, useRecordStatementPayments } from "@/lib/api/hooks/useBanking";
 import MatchDocumentDialog, { type Allocation } from "./MatchDocumentDialog";
 import { AiPdfNotice } from "@/components/local/shared/AiPdfNotice";
 import { useAccounts, useBulkImportOwnerEntries } from "@/lib/api/hooks/useAccounts";
@@ -39,6 +39,8 @@ interface Line extends StatementRow {
   accountId: string;
   /** Owner contribution (money in) or owner drawing (money out): a plain equity journal, not income or expense */
   owner?: boolean;
+  /** Money moved between two of this entity's own bank accounts: accountId is the other bank's ledger account */
+  transfer?: boolean;
   /** Money in that settles invoices / money out that settles bills (one payment per document) */
   pay?: { kind: "invoice" | "bill"; allocations: Allocation[] };
   suggestion?: AccountSuggestion;
@@ -86,7 +88,16 @@ export default function BulkStatementModal({ open, onOpenChange, accountId, acco
   const expenseOptions = useMemo(() => toOptions(expenseData), [expenseData]);
   const incomeOptions = useMemo(() => toOptions(revenueData), [revenueData]);
   const ownerOptions = useMemo(() => toOptions(equityData), [equityData]);
-  const optionsFor = (l: Line) => (l.owner ? ownerOptions : l.direction === "out" ? expenseOptions : incomeOptions);
+  const { data: bankData } = useBankAccounts({ limit: 100 });
+  // The entity's other bank accounts (by ledger account), for transfers between banks
+  const bankOptions = useMemo(
+    () =>
+      (((bankData as any)?.data as any[]) || [])
+        .filter((b) => b.linkedAccountId && b.linkedAccountId !== accountId)
+        .map((b) => ({ value: b.linkedAccountId as string, label: `${b.bankName ? `${b.bankName} · ` : ""}${b.accountName}${b.accountNumber ? ` (${b.accountNumber})` : ""}` })),
+    [bankData, accountId],
+  );
+  const optionsFor = (l: Line) => (l.transfer ? bankOptions : l.owner ? ownerOptions : l.direction === "out" ? expenseOptions : incomeOptions);
   const labelOf = (id: string, kind: "in" | "out") =>
     (kind === "out" ? expenseOptions : incomeOptions).find((o) => o.value === id)?.label ?? "";
 
@@ -143,7 +154,7 @@ export default function BulkStatementModal({ open, onOpenChange, accountId, acco
   /** Ask for account suggestions for these rows and fill in the confident ones */
   async function suggestFor(target: Line[]) {
     const items = target
-      .filter((l) => l.direction && !l.owner)
+      .filter((l) => l.direction && !l.owner && !l.transfer)
       .map((l) => ({ key: l.key, description: l.description, kind: l.direction === "out" ? ("expense" as const) : ("income" as const) }));
     if (!items.length) return;
     setSuggesting(true);
@@ -212,9 +223,9 @@ export default function BulkStatementModal({ open, onOpenChange, accountId, acco
   const patch = (key: string, p: Partial<Line>) =>
     setLines((prev) => prev.map((l) => (l.key === key ? { ...l, ...p } : l)));
 
-  type RowType = "in" | "out" | "contribution" | "drawing" | "invoice" | "bill";
+  type RowType = "in" | "out" | "contribution" | "drawing" | "invoice" | "bill" | "transfer";
   const typeOf = (l: Line): RowType | "" =>
-    !l.direction ? "" : l.pay ? l.pay.kind : l.owner ? (l.direction === "in" ? "contribution" : "drawing") : l.direction;
+    !l.direction ? "" : l.pay ? l.pay.kind : l.transfer ? "transfer" : l.owner ? (l.direction === "in" ? "contribution" : "drawing") : l.direction;
   const round2 = (n: number) => Math.round((n + Number.EPSILON) * 100) / 100;
   const allocatedOf = (l: Line) => round2((l.pay?.allocations ?? []).reduce((s, a) => s + a.amount, 0));
   const restOf = (l: Line) => (l.pay ? round2(l.amount - allocatedOf(l)) : 0);
@@ -222,11 +233,13 @@ export default function BulkStatementModal({ open, onOpenChange, accountId, acco
   /** What the bank itself says: money left (debit column) or arrived (credit column). Never changeable. */
   const bankDirection = (l: Line): "in" | "out" | null =>
     l.debit > 0 && !(l.credit > 0) ? "out" : l.credit > 0 && !(l.debit > 0) ? "in" : null;
-  const typeDirection = (t: RowType): "in" | "out" => (t === "in" || t === "contribution" || t === "invoice" ? "in" : "out");
+  const typeDirection = (t: RowType): "in" | "out" | null =>
+    t === "transfer" ? null : t === "in" || t === "contribution" || t === "invoice" ? "in" : "out";
   /** A type may only be chosen when it agrees with the bank's direction (a debit can never become an owner contribution) */
   const typeAllowed = (l: Line, t: RowType) => {
     const bank = bankDirection(l);
-    return !bank || typeDirection(t) === bank;
+    const dir = typeDirection(t);
+    return !bank || dir === null || dir === bank;
   };
 
   function changeType(l: Line, t: RowType) {
@@ -235,21 +248,23 @@ export default function BulkStatementModal({ open, onOpenChange, accountId, acco
       toast.error("That type goes the other way from the bank statement for this row");
       return;
     }
-    const dir: "in" | "out" = t === "in" || t === "contribution" || t === "invoice" ? "in" : "out";
+    // A transfer keeps the direction the bank shows; every other type has its own
+    const dir: "in" | "out" = t === "transfer" ? (bankDirection(l) ?? (l.direction as "in" | "out")) : (typeDirection(t) as "in" | "out");
     const owner = t === "contribution" || t === "drawing";
+    const transfer = t === "transfer";
     const pay = t === "invoice" || t === "bill" ? { kind: t, allocations: [] as Allocation[] } : undefined;
     // The old account belonged to another kind of transaction
-    const next: Line = { ...l, direction: dir, owner, pay, include: true, accountId: "", suggestion: undefined, autoFilled: false };
+    const next: Line = { ...l, direction: dir, owner, transfer, pay, include: true, accountId: "", suggestion: undefined, autoFilled: false };
     setLines((prev) => prev.map((x) => (x.key === l.key ? next : x)));
     if (pay) setMatchingKey(l.key);
-    else if (!owner) void suggestFor([next]);
+    else if (!owner && !transfer) void suggestFor([next]);
   }
 
   const chosen = lines.filter((l) => l.include && l.direction);
   const matched = chosen.filter((l) => l.pay);
-  const incomes = chosen.filter((l) => l.direction === "in" && !l.owner && !l.pay);
-  const expenses = chosen.filter((l) => l.direction === "out" && !l.owner && !l.pay);
-  const owners = chosen.filter((l) => l.owner);
+  const incomes = chosen.filter((l) => l.direction === "in" && !l.owner && !l.transfer && !l.pay);
+  const expenses = chosen.filter((l) => l.direction === "out" && !l.owner && !l.transfer && !l.pay);
+  const owners = chosen.filter((l) => l.owner || l.transfer);
   const unmatched = matched.filter((l) => (l.pay?.allocations.length ?? 0) === 0).length;
   // Part of a line can be left over after matching: it is booked as income/expense and needs an account (income may use the default)
   const leftoverNeedsAccount = matched.filter((l) => restOf(l) > 0.004 && l.direction === "out" && !l.accountId);
@@ -367,15 +382,31 @@ export default function BulkStatementModal({ open, onOpenChange, accountId, acco
         const r: BulkResult = (await importOwner.mutateAsync({
           importId: `${importId}o`,
           bankAccountId: accountId,
-          items: owners.map((l) => ({
-            key: l.key,
-            date: l.date,
-            description: l.description,
-            amount: l.amount,
-            kind: l.direction === "in" ? ("contribution" as const) : ("drawing" as const),
-            equityAccountId: l.accountId,
-          })),
+          items: owners.map((l) =>
+            l.transfer
+              ? {
+                  key: l.key,
+                  date: l.date,
+                  description: l.description,
+                  amount: l.amount,
+                  kind: "transfer" as const,
+                  direction: l.direction as "in" | "out",
+                  counterAccountId: l.accountId,
+                }
+              : {
+                  key: l.key,
+                  date: l.date,
+                  description: l.description,
+                  amount: l.amount,
+                  kind: l.direction === "in" ? ("contribution" as const) : ("drawing" as const),
+                  equityAccountId: l.accountId,
+                },
+          ),
         })) as BulkResult;
+        const booked = (r as any).alreadyBooked as string[] | undefined;
+        if (booked?.length) {
+          toast.info(`${booked.length} transfer(s) were already recorded from the other bank's statement and were not posted again`);
+        }
         r.failed.forEach((f) => failures.set(f.row, f.message));
         r.importedKeys.filter((k) => !failures.has(k)).forEach((k) => done.add(k));
         ownerDone = r.imported + r.alreadyImported;
@@ -612,6 +643,7 @@ export default function BulkStatementModal({ open, onOpenChange, accountId, acco
                               {typeAllowed(l, "bill") && <SelectItem value="bill">Bill payment (money out)</SelectItem>}
                               {typeAllowed(l, "contribution") && <SelectItem value="contribution">Owner contribution</SelectItem>}
                               {typeAllowed(l, "drawing") && <SelectItem value="drawing">Owner drawing</SelectItem>}
+                              <SelectItem value="transfer">Bank transfer (between your banks)</SelectItem>
                             </SelectContent>
                           </Select>
                         </td>
@@ -642,7 +674,7 @@ export default function BulkStatementModal({ open, onOpenChange, accountId, acco
                               options={optionsFor(l)}
                               value={l.accountId}
                               placeholder={
-                                l.owner ? "Choose equity account" : l.direction === "out" ? "Choose expense account" : "Default sales account"
+                                l.transfer ? "Choose the other bank" : l.owner ? "Choose equity account" : l.direction === "out" ? "Choose expense account" : "Default sales account"
                               }
                               searchPlaceholder="Type a code or name"
                               onChange={(v) => patch(l.key, { accountId: v, autoFilled: false })}
@@ -676,7 +708,7 @@ export default function BulkStatementModal({ open, onOpenChange, accountId, acco
                 {incomes.length} income ({fmtAmount(sum(incomes), sym)}) · {expenses.length} expense ({fmtAmount(sum(expenses), sym)})
                 {matched.length > 0 ? ` · ${matched.length} matched to invoices/bills (${fmtAmount(sum(matched), sym)})` : ""}
                 {unmatched > 0 ? ` · ${unmatched} matched row(s) have no invoice/bill picked` : ""}
-                {owners.length > 0 ? ` · ${owners.length} owner (${fmtAmount(sum(owners), sym)})` : ""}
+                {owners.length > 0 ? ` · ${owners.length} owner / transfer (${fmtAmount(sum(owners), sym)})` : ""}
                 {left > 0 ? ` · ${left} left out` : ""}
                 {needAccount > 0 ? ` · ${needAccount} expense or owner row(s) need an account` : ""}
                 {wrongWay.length > 0 ? ` · ${wrongWay.length} row(s) go the other way from the bank statement - change their type` : ""}

@@ -112,6 +112,7 @@ d('ledger flows (integration)', () => {
     await prisma.openingBalance.deleteMany({ where: { entityId } });
     await prisma.journal.updateMany({ where: { entityId }, data: { reversalOfId: null } });
     await prisma.journal.deleteMany({ where: { entityId } });
+    await prisma.bankAccount.deleteMany({ where: { entityId } });
     await prisma.account.deleteMany({ where: { entityId } });
     await prisma.accountSubCategory.deleteMany({ where: { groupId } });
     await prisma.accountCategory.deleteMany({ where: { groupId } });
@@ -632,6 +633,75 @@ d('ledger flows (integration)', () => {
       expect(again.imported).toBe(0);
       expect(again.alreadyImported).toBe(2);
       expect(Math.abs((await bal(acct['Kobo Bank'])) - bank0 - 550.25)).toBeLessThan(0.005);
+    });
+
+    it('a drawing posted as a contribution is corrected atomically, keeping the audit trail', async () => {
+      const { OwnerEntriesService } = await import('@/accounts/journal/owner-entries.service');
+      const svc = new OwnerEntriesService(prisma, { invalidateEntityDashboardCache: async () => undefined } as any);
+      const bank0 = await bal(acct['Kobo Bank']);
+      const eq0 = await bal(acct['Directors Equity']);
+      // The mistake: money went OUT of the bank but was entered as a contribution
+      await svc.bulkImport(
+        { importId: `fix${sfx}`, bankAccountId: acct['Kobo Bank'], items: [
+          { key: '1', date: '2026-04-13', description: 'TRF TO UNIS FARMS', amount: 40000, kind: 'contribution', equityAccountId: acct['Directors Equity'] },
+        ] } as any, entityId, groupId);
+      expect(Math.abs((await bal(acct['Kobo Bank'])) - bank0 - 40000)).toBeLessThan(0.005);
+      const wrong = await prisma.journal.findFirst({ where: { entityId, id: { startsWith: `bown_fix${sfx}` } } });
+
+      // contribution cannot be money out; a reason is required; wrong account refused - nothing changes
+      await expect(svc.correct(wrong.id, { direction: 'out', kind: 'contribution', accountId: acct['Directors Equity'], reason: 'x' }, entityId, groupId)).rejects.toThrow(/money coming in/);
+      await expect(svc.correct(wrong.id, { direction: 'out', kind: 'drawing', accountId: acct['Kobo Fees'], reason: 'x' }, entityId, groupId)).rejects.toThrow(/equity account/);
+      await expect(svc.correct(wrong.id, { direction: 'out', kind: 'drawing', accountId: acct['Directors Equity'] } as any, entityId, groupId)).rejects.toThrow(/reason/);
+      expect(Math.abs((await bal(acct['Kobo Bank'])) - bank0 - 40000)).toBeLessThan(0.005);
+
+      const r: any = await svc.correct(wrong.id, { direction: 'out', kind: 'drawing', accountId: acct['Directors Equity'], reason: 'Statement shows a debit' }, entityId, groupId);
+      // back to where it started, minus the 40,000 that really left
+      expect(Math.abs((await bal(acct['Kobo Bank'])) - bank0 + 40000)).toBeLessThan(0.005);
+      expect(Math.abs((await bal(acct['Directors Equity'])) - eq0 + 40000)).toBeLessThan(0.005);
+      const orig = await prisma.journal.findUnique({ where: { id: wrong.id } });
+      expect(orig.status).toBe('Reversed');
+      const fixed = await prisma.journal.findUnique({ where: { id: r.correctedId } });
+      expect(fixed.reference.startsWith('OWD')).toBe(true);
+      expect(fixed.date.toISOString().slice(0, 10)).toBe('2026-04-13');
+      // a second correction of the same (now reversed) entry is refused
+      await expect(svc.correct(wrong.id, { direction: 'out', kind: 'drawing', accountId: acct['Directors Equity'], reason: 'again' }, entityId, groupId)).rejects.toThrow(/posted, not yet reversed/);
+    });
+
+    it('a bank transfer moves money between two banks, and is not booked twice from the other statement', async () => {
+      const { OwnerEntriesService } = await import('@/accounts/journal/owner-entries.service');
+      const svc = new OwnerEntriesService(prisma, { invalidateEntityDashboardCache: async () => undefined } as any);
+      const src = await prisma.account.findUnique({ where: { id: acct['Kobo Bank'] } });
+      const { id: _i, createdAt: _c, updatedAt: _u, ...rest } = src as any;
+      const other = await prisma.account.create({ data: { ...rest, name: `Second Bank ${sfx}`, code: `1199-${sfx}`, balance: 0 } });
+      for (const [a, n] of [[acct['Kobo Bank'], 'A'], [other.id, 'B']] as const) {
+        await prisma.bankAccount.create({ data: { accountName: n, bankName: 'Test', accountType: 'current', currency: 'NGN', accountNumber: `${n}${sfx}`, linkedAccountId: a, entityId, groupId } });
+      }
+      const a0 = await bal(acct['Kobo Bank']);
+      const b0 = await bal(other.id);
+      const bad: any = await svc.bulkImport({ importId: `t0${sfx}`, bankAccountId: acct['Kobo Bank'], items: [
+        { key: '1', date: '2026-05-01', description: 'to self', amount: 5, kind: 'transfer', direction: 'out', counterAccountId: acct['Kobo Bank'] },
+        { key: '2', date: '2026-05-01', description: 'to an expense', amount: 5, kind: 'transfer', direction: 'out', counterAccountId: acct['Kobo Fees'] },
+        { key: '3', date: '2026-05-01', description: 'no direction', amount: 5, kind: 'transfer', counterAccountId: other.id },
+      ] } as any, entityId, groupId);
+      expect(bad.imported).toBe(0);
+      expect(bad.failed).toHaveLength(3);
+
+      // Statement of bank A: 1,000 went out to bank B
+      const first: any = await svc.bulkImport({ importId: `t1${sfx}`, bankAccountId: acct['Kobo Bank'], items: [
+        { key: '1', date: '2026-05-02', description: 'Interbank transfer', amount: 1000, kind: 'transfer', direction: 'out', counterAccountId: other.id },
+      ] } as any, entityId, groupId);
+      expect(first.imported).toBe(1);
+      expect(Math.abs((await bal(acct['Kobo Bank'])) - a0 + 1000)).toBeLessThan(0.005);
+      expect(Math.abs((await bal(other.id)) - b0 - 1000)).toBeLessThan(0.005);
+
+      // Statement of bank B shows the same 1,000 arriving: already booked, nothing more is posted
+      const second: any = await svc.bulkImport({ importId: `t2${sfx}`, bankAccountId: other.id, items: [
+        { key: '9', date: '2026-05-02', description: 'Interbank transfer', amount: 1000, kind: 'transfer', direction: 'in', counterAccountId: acct['Kobo Bank'] },
+      ] } as any, entityId, groupId);
+      expect(second.imported).toBe(0);
+      expect(second.alreadyBooked).toEqual(['9']);
+      expect(Math.abs((await bal(acct['Kobo Bank'])) - a0 + 1000)).toBeLessThan(0.005);
+      expect(Math.abs((await bal(other.id)) - b0 - 1000)).toBeLessThan(0.005);
     });
   });
 });

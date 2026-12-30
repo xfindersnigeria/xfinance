@@ -60,6 +60,15 @@ export class JournalController {
     return this.ownerEntries.bulkImport(body, entityId, groupId);
   }
 
+  @Post(':id/correct-entry')
+  @ApiOperation({ summary: 'Correct a posted owner contribution/drawing: reverses it and posts the right entry in one step' })
+  async correctOwnerEntry(@Req() req, @Param('id') id: string, @Body() body: any) {
+    const groupId = getEffectiveGroupId(req) as string;
+    const entityId = getEffectiveEntityId(req) as string;
+    if (!entityId) throw new BadRequestException('Access denied!');
+    return this.ownerEntries.correct(id, body, entityId, groupId);
+  }
+
   @Get()
   @ApiOperation({ summary: 'Get all journals (optionally filtered by entity)' })
   @ApiResponse({ status: 200, description: 'List of journals' })

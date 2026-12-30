@@ -11,6 +11,7 @@ import { MODULES } from "@/lib/types/enums";
 import { useModal } from "@/components/providers/ModalProvider";
 import { MODAL } from "@/lib/data/modal-data";
 import { useJournal, useReverseJournal } from "@/lib/api/hooks/useAccounts";
+import CorrectOwnerEntry from "./CorrectOwnerEntry";
 import { fmtAmount, useEntityCurrencySymbol } from "@/lib/api/hooks/useCurrencyFormat";
 
 interface JournalDetailProps {
@@ -135,6 +136,10 @@ export default function JournalDetail({ journalId, onClose }: JournalDetailProps
                 </tfoot>
               </table>
             </div>
+
+            {canReverse && !reversing && /^(OWC|OWD)/.test(journal.reference ?? "") && (
+              <CorrectOwnerEntry journal={journal} onDone={onClose} />
+            )}
 
             {canReverse && !reversing && (
               <div className="flex justify-end">

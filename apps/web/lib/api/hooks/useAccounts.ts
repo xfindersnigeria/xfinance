@@ -710,6 +710,24 @@ export const useDeleteJournal = (
   });
 };
 
+export const useCorrectOwnerEntry = () => {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, ...payload }: { id: string } & accountsService.CorrectOwnerEntryPayload) =>
+      accountsService.correctOwnerEntry(id, payload),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["journals"] });
+      queryClient.invalidateQueries({ queryKey: ["journalLines"] });
+      queryClient.invalidateQueries({ queryKey: ["accounts"] });
+      queryClient.invalidateQueries({ queryKey: ["bankAccounts"] });
+      toast.success("Entry corrected: the original was reversed and the right entry posted");
+    },
+    onError: (error) => {
+      toast.error(error instanceof Error ? error.message : "Failed to correct the entry");
+    },
+  });
+};
+
 export const useReverseJournal = (
   options?: UseMutationOptions<any, Error, { id: string; reason?: string }>,
 ) => {

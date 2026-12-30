@@ -641,10 +641,26 @@ export interface OwnerEntryPayload {
     date: string;
     description: string;
     amount: number;
-    kind: "contribution" | "drawing";
-    equityAccountId: string;
+    kind: "contribution" | "drawing" | "transfer";
+    /** Contribution / drawing: the equity account */
+    equityAccountId?: string;
+    /** Transfer between two of the entity's banks: which way money moved on this statement, and the other bank's ledger account */
+    direction?: "in" | "out";
+    counterAccountId?: string;
   }[];
 }
+
+export interface CorrectOwnerEntryPayload {
+  /** What the bank really did: "in" = money arrived */
+  direction: "in" | "out";
+  kind: "contribution" | "drawing" | "transfer";
+  /** Equity account, or the other bank's ledger account for a transfer */
+  accountId: string;
+  reason: string;
+}
+
+export const correctOwnerEntry = async (id: string, payload: CorrectOwnerEntryPayload) =>
+  apiClient(`journal/${id}/correct-entry`, { method: "POST", body: JSON.stringify(payload) });
 
 export const bulkImportOwnerEntries = async (payload: OwnerEntryPayload) =>
   apiClient("journal/bulk-owner-entries", { method: "POST", body: JSON.stringify(payload) });
